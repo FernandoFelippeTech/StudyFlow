@@ -1,0 +1,22 @@
+import { expect, test } from '@playwright/test'
+
+test('revela uma resposta, registra erro e conserva a revisão após recarregar', async ({ page }) => {
+  await page.goto('/flashcards')
+  await page.getByRole('button', { name: 'Novo flashcard' }).click()
+  const editor = page.getByRole('dialog', { name: 'Novo flashcard' })
+  await editor.getByRole('textbox', { name: 'Frente' }).fill('Qual é a capital do Paraná?')
+  await editor.getByRole('textbox', { name: 'Verso' }).fill('Curitiba')
+  await editor.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByText('Qual é a capital do Paraná?')).toBeVisible()
+  const navigation = page.getByRole('navigation', { name: 'Navegação principal' })
+  await navigation.getByRole('link', { name: 'Revisões' }).click()
+  await page.getByRole('button', { name: 'Mostrar resposta' }).click()
+  await expect(page.getByText('Curitiba', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /^Errei/ }).click()
+  await expect(page.getByText('Sessão concluída')).toBeVisible()
+  await navigation.getByRole('link', { name: 'Banco de erros' }).click()
+  await page.reload()
+  await expect(page.getByText('Qual é a capital do Paraná?')).toBeVisible()
+  await page.getByRole('button', { name: 'Marcar como revisado' }).click()
+  await expect(page.getByRole('button', { name: 'Marcar como revisado' })).toHaveCount(0)
+})
