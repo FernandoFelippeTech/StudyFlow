@@ -69,7 +69,7 @@ export function Dashboard() {
       <div className="grid-four">
         <Metric label="Revisões pendentes" value={data.due} note={data.due ? 'Flashcards para revisar' : 'Tudo em dia'} icon={BrainCircuit} color="mint" />
         <Metric label="Taxa de acerto" value={percent(data.accuracy)} note={data.accuracy === null ? 'Aguardando revisões' : data.reviews + ' revisões registradas'} icon={Target} color="green" />
-        <Metric label="Tempo de estudo" value={readableMinutes(data.minutes)} note="Sessões concluídas" icon={Clock3} color="teal" />
+        <Metric label="Tempo de estudo" value={readableMinutes(data.minutes)} note="Sessões concluídas" icon={Clock3} color="sage" />
         <Metric label="Sequência atual" value={data.streak + (data.streak === 1 ? ' dia' : ' dias')} note="Dias consecutivos" icon={Flame} color="gold" />
       </div>
       <div className="dashboard-columns">
@@ -239,7 +239,7 @@ export function Performance() {
       <div className="grid-four">
         <Metric label="Revisões registradas" value={data.reviews} icon={BrainCircuit} color="mint" />
         <Metric label="Taxa de acerto" value={percent(data.accuracy)} icon={Target} color="green" />
-        <Metric label="Retenção estimada" value={percent(data.retention)} note={data.retention_count + ' cartões'} icon={Activity} color="teal" />
+        <Metric label="Retenção estimada" value={percent(data.retention)} note={data.retention_count + ' cartões'} icon={Activity} color="sage" />
         <Metric label="Tempo de estudo" value={readableMinutes(data.minutes)} icon={Clock3} color="gold" />
       </div>
       <div className="grid-two"><Panel title="Revisões" icon={BrainCircuit}><StudyChart data={data.daily} /></Panel><Panel title="Tempo de estudo" icon={Clock3}><StudyChart data={data.daily} study /></Panel></div>

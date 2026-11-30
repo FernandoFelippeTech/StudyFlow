@@ -35,7 +35,7 @@ class SemesterInput(NamedInput):
 class SubjectInput(NamedInput):
     course_id: int
     semester_id: int | None = None
-    color: str = Field(default="#6366F1", pattern=r"^#[0-9a-fA-F]{6}$")
+    color: str = Field(default=m.DEFAULT_SUBJECT_COLOR, pattern=r"^#[0-9a-fA-F]{6}$")
     icon: str = "book"
     priority: int = Field(default=1, ge=1, le=5)
 

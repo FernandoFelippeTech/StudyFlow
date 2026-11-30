@@ -12,6 +12,7 @@ def test_academic_material_and_review(tmp_path):
 
         course = create("courses", name="Computação")
         subject = create("subjects", name="Algoritmos", course_id=course["id"])
+        assert subject["color"] == "#1EF170"
         topic = create("topics", name="Busca", subject_id=subject["id"])
         files = {"file": ("busca.txt", b"Busca binaria divide o intervalo.")}
         response = client.post("/api/materials", files=files, data={"subject_id": subject["id"]})

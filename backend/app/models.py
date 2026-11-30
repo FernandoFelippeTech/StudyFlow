@@ -36,11 +36,14 @@ class Semester(Named, Base):
     end = mapped_column(String)
 
 
+DEFAULT_SUBJECT_COLOR = "#1EF170"
+
+
 class Subject(Named, Base):
     __tablename__ = "subjects"
     course_id = mapped_column(ForeignKey("courses.id"), index=True, nullable=False)
     semester_id = mapped_column(ForeignKey("semesters.id"), index=True)
-    color = mapped_column(String, default="#6366F1", nullable=False)
+    color = mapped_column(String, default=DEFAULT_SUBJECT_COLOR, nullable=False)
     icon = mapped_column(String, default="book", nullable=False)
     priority = mapped_column(Integer, default=1, nullable=False)
 
