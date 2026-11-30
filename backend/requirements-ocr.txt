@@ -1,0 +1,2 @@
+# Optional renderer for OCR in scanned PDFs. Install Tesseract separately.
+pypdfium2>=4.30,<6
