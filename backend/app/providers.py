@@ -264,18 +264,33 @@ def verify_identity(id_token, client_id, nonce):
     import jwt
 
     try:
-        algorithm = jwt.get_unverified_header(id_token)["alg"]
-        if algorithm not in ("RS256", "ES256"):
+        header = jwt.get_unverified_header(id_token)
+        if header["alg"] != "RS256" or not isinstance(header["kid"], str) or not header["kid"]:
             raise ValueError
-        jwks = json_request("GET", AUTH + "/.well-known/jwks.json")
-        kid = jwt.get_unverified_header(id_token)["kid"]
-        key = jwt.PyJWKSet.from_dict(jwks)[kid].key
-        claims = jwt.decode(id_token, key, algorithms=[algorithm], audience=client_id, issuer=AUTH,
+    except (jwt.PyJWTError, ValueError, TypeError, KeyError, AttributeError):
+        raise HTTPException(403, "O ChatGPT não retornou um token de identidade verificável.") from None
+    try:
+        discovery = json_request("GET", AUTH + "/.well-known/openid-configuration")
+        jwks_url = urlsplit(discovery["jwks_uri"])
+        if (discovery.get("issuer") != AUTH or jwks_url.scheme != "https"
+                or jwks_url.netloc != "auth.openai.com"):
+            raise ValueError
+        jwks = json_request("GET", jwks_url.geturl())
+        key = jwt.PyJWKSet.from_dict(jwks)[header["kid"]].key
+    except (HTTPException, jwt.PyJWTError, ValueError, TypeError, KeyError, AttributeError):
+        raise HTTPException(503, "As chaves públicas de identidade do ChatGPT estão indisponíveis. "
+                            "Inicie uma nova conexão em instantes.") from None
+    try:
+        claims = jwt.decode(id_token, key, algorithms=["RS256"], audience=client_id, issuer=AUTH, leeway=5,
                             options={"require": ["exp", "iat", "iss", "aud", "sub", "nonce"]})
-        if (claims.get("azp", client_id) != client_id
+        if (not claims["sub"] or claims.get("azp", client_id) != client_id
+                or (isinstance(claims["aud"], list) and len(claims["aud"]) > 1 and claims.get("azp") != client_id)
                 or not hmac.compare_digest(claims["nonce"].encode(), nonce.encode())):
             raise ValueError
         return claims
+    except jwt.ImmatureSignatureError:
+        raise HTTPException(403, "O token do ChatGPT tem um horário futuro. "
+                            "Sincronize o relógio do Windows e inicie uma nova conexão.") from None
     except (jwt.PyJWTError, ValueError, TypeError, KeyError, AttributeError):
         raise HTTPException(403, "Não foi possível validar a identidade do ChatGPT.") from None
 
@@ -368,7 +383,6 @@ def start_openai_signin(service, host_id):
     if client_id == "dynamic_agent_client":
         params["agent_name_hint"] = "StudyFlow"
     elif current.get("access_token") and DIRECT_SCOPE not in current.get("scope", "").split():
-        # This button is also the user's explicit request to reauthorize a declined grant.
         params["prompt"] = "consent"
     return AUTH + "/api/accounts/authorize?" + urlencode(params)
 

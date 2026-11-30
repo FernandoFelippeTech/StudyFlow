@@ -1,10 +1,12 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Activity, ArrowRight, BookOpen, BrainCircuit, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, Clock3, Download, Flame, FolderOpen, Layers3, NotebookPen, Play, Plus, Target, Upload, type LucideIcon } from 'lucide-react'
 import { api, useData, type Material, type Settings, type StudyEvent, type StudySession, type Subject } from './api'
-import { localDay, readableMinutes, sessionElapsed, shortDate, timestamp, asId, asText } from './format'
+import { localDay, readableMinutes, shortDate, timestamp, asId, asText } from './format'
 import { ActionLink, DataView, Empty, Field, FormError, Modal, PageTitle, Panel, SubjectFields, Submit, useAction, useForm, labelStatus } from './ui'
 import { AiPreferences } from './tutor'
+import { FocusBreak, FocusControls, timerLabel } from './focus'
+import { StudySetup } from './study-setup'
 
 const Chart = lazy(() => import('./chart'))
 
@@ -20,10 +22,10 @@ type Stats = DashboardData & {
 }
 
 const shortcuts = [
-  { label: 'Importar material', path: '/biblioteca?acao=importar', icon: Upload, color: 'indigo' },
-  { label: 'Criar flashcard', path: '/flashcards?acao=criar', icon: Layers3, color: '' },
-  { label: 'Nova anotação', path: '/caderno?acao=criar', icon: NotebookPen, color: 'cyan' },
-  { label: 'Planejar estudo', path: '/planejamento?acao=criar', icon: CalendarPlus, color: 'green' },
+  { label: 'Importar material', path: '/biblioteca?acao=importar', icon: Upload },
+  { label: 'Criar flashcard', path: '/flashcards?acao=criar', icon: Layers3 },
+  { label: 'Nova anotação', path: '/caderno?acao=criar', icon: NotebookPen },
+  { label: 'Planejar estudo', path: '/planejamento?acao=criar', icon: CalendarPlus },
 ]
 const percent = (number: number | null) => number === null ? '—' : Math.round(number * 100) + '%'
 
@@ -49,20 +51,25 @@ function Goal({ label, current, target }: { label: string; current: number; targ
 export function Dashboard() {
   const result = useData<DashboardData>('/dashboard')
   const stats = useData<Stats>('/stats')
+  const [studySetup, setStudySetup] = useState(false)
   const date = new Date()
   return <div className="sections">
     <section className="hero">
-      <div><h1>Visão geral dos estudos</h1><p>Organize seus materiais, revise o que aprendeu e acompanhe seu ritmo de estudo.</p>
-        <div className="actions"><Link to="/revisoes" className="btn primary"><Play size={16} />Iniciar revisão</Link><Link to="/planejamento" className="btn"><CalendarDays size={16} />Ver planejamento</Link></div>
+      <div><h1>Visão geral dos <span>estudos</span></h1><p>Organize seus materiais, revise o que aprendeu e acompanhe seu ritmo de estudo.</p>
+        <div className="actions">
+          <button className="btn primary" onClick={() => setStudySetup(true)}><Play size={16} />Iniciar estudos</button>
+          <Link to="/revisoes" className="btn"><BrainCircuit size={16} />Iniciar revisão</Link>
+          <Link to="/planejamento" className="btn"><CalendarDays size={16} />Ver planejamento</Link>
+        </div>
       </div>
       <div className="hero-art" aria-hidden="true"><span className="hero-sheet sheet-back" /><span className="hero-sheet sheet-middle" /><span className="hero-sheet sheet-front"><i /><i /><i /></span><b className="hero-spark">✦</b><i className="hero-dot" /></div>
     </section>
     <div className="dashboard-heading"><div><h2>Seu desempenho</h2><p>Atividade e prioridades de estudo</p></div><span className="dashboard-date"><CalendarDays size={14} />{new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(date)}</span></div>
     <DataView result={result}>{(data) => <>
       <div className="grid-four">
-        <Metric label="Revisões pendentes" value={data.due} note={data.due ? 'Flashcards para revisar' : 'Tudo em dia'} icon={BrainCircuit} color="indigo" />
+        <Metric label="Revisões pendentes" value={data.due} note={data.due ? 'Flashcards para revisar' : 'Tudo em dia'} icon={BrainCircuit} color="mint" />
         <Metric label="Taxa de acerto" value={percent(data.accuracy)} note={data.accuracy === null ? 'Aguardando revisões' : data.reviews + ' revisões registradas'} icon={Target} color="green" />
-        <Metric label="Tempo de estudo" value={readableMinutes(data.minutes)} note="Sessões concluídas" icon={Clock3} color="cyan" />
+        <Metric label="Tempo de estudo" value={readableMinutes(data.minutes)} note="Sessões concluídas" icon={Clock3} color="teal" />
         <Metric label="Sequência atual" value={data.streak + (data.streak === 1 ? ' dia' : ' dias')} note="Dias consecutivos" icon={Flame} color="gold" />
       </div>
       <div className="dashboard-columns">
@@ -75,7 +82,7 @@ export function Dashboard() {
           </div>) : <Empty title="Nada agendado para hoje" text="Adicione uma atividade ao seu planejamento." icon={CalendarDays} />}</div>
         </Panel>
         <Panel title="Atalhos de estudo" icon={Layers3}><div className="grid-two">
-          {shortcuts.map(({ label, path, icon: Icon, color }) => <Link className="shortcut" key={path} to={path}><span className={'shortcut-icon ' + color}><Icon size={17} /></span><strong>{label}</strong><ArrowRight size={15} /></Link>)}
+          {shortcuts.map(({ label, path, icon: Icon }) => <Link className="shortcut" key={path} to={path}><span className="shortcut-icon"><Icon size={17} /></span><strong>{label}</strong><ArrowRight size={15} /></Link>)}
         </div></Panel>
         <Panel title="Metas de estudo" icon={Target} actions={<ActionLink to="/produtividade">Ver sessões</ActionLink>}>
           <DataView result={stats}>{(details) => <div className="stack">
@@ -95,6 +102,7 @@ export function Dashboard() {
         </Panel>
       </div>
     </>}</DataView>
+    {studySetup && <StudySetup onClose={() => setStudySetup(false)} />}
   </div>
 }
 
@@ -185,50 +193,29 @@ export function Planner() {
   </>
 }
 
-function timerLabel(seconds: number) {
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor(seconds / 60) % 60
-  return [...(hours ? [hours] : []), minutes, seconds % 60].map((part) => String(part).padStart(2, '0')).join(':')
-}
-
 export function Productivity() {
   const sessions = useData<StudySession[]>('/sessions')
   const settings = useData<Settings>('/settings')
   const stats = useData<Stats>('/stats')
   const subjects = useData<Subject[]>('/subjects').data ?? []
   const [subject, setSubject] = useState<number | null>(null)
-  const [now, setNow] = useState(() => Date.now())
-  const [breakUntil, setBreakUntil] = useState<number | null>(null)
+  const [breakStarted, setBreakStarted] = useState<number>()
   const active = sessions.data?.find((item) => ['running', 'paused'].includes(item.status))
-  const action = useAction()
   const form = useForm('/sessions', 'POST', (data) => ({ subject_id: asId(data.get('subject_id')), target: Number(data.get('minutes')) * 60 }))
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 500)
-    return () => clearInterval(id)
-  }, [])
-  const remaining = active ? Math.max(0, active.target - sessionElapsed(active, now)) : 0
-  const breakRemaining = breakUntil ? Math.max(0, Math.ceil((breakUntil - now) / 1000)) : null
   return <>
     <PageTitle title="Produtividade" description="Registre sessões de foco e acompanhe suas metas de estudo." />
     <div className="dashboard-columns">
       <Panel title="Cronômetro de foco" icon={Clock3}>
         <DataView result={sessions}>{() => <div className="stack">
-          {active ? <>
-            <div className="timer" aria-label="Tempo restante">{timerLabel(remaining)}</div>
-            <p className="muted">{remaining ? labelStatus[active.status] : 'Tempo de foco completo'}</p>
-            <div className="actions">{(active.status === 'running' ? ['pause', 'finish', 'cancel'] : ['resume', 'finish', 'cancel']).map((operation) =>
-              <button className={'btn ' + (operation === 'finish' ? 'primary' : operation === 'cancel' ? 'danger' : '')} disabled={action.busy} key={operation}
-                onClick={() => action.run(() => api('/sessions/' + active.id + '/' + operation, 'POST'))}>{({ pause: 'Pausar', resume: 'Retomar', finish: 'Concluir', cancel: 'Cancelar' })[operation]}</button>)}</div>
-          </> : <>
-            {breakRemaining !== null && <div><div className="timer">{timerLabel(breakRemaining)}</div><p className="muted">{breakRemaining ? 'Intervalo' : 'Intervalo concluído'}</p></div>}
-            <form className="stack" onSubmit={(event) => { setBreakUntil(null); form.submit(event) }}>
+          {active ? <FocusControls large active={active} onFinish={() => setBreakStarted(Date.now())} /> : <>
+            {breakStarted !== undefined && <FocusBreak large minutes={settings.data?.break_minutes ?? 5} started={breakStarted} onClose={() => setBreakStarted(undefined)} />}
+            <form className="stack" onSubmit={(event) => { setBreakStarted(undefined); form.submit(event) }}>
               <div className="form-grid"><SubjectFields subjects={subjects} subject={subject} onChange={setSubject} />
                 <Field label="Minutos para focar"><input key={settings.data?.focus_minutes} name="minutes" type="number" required min={1} max={240} defaultValue={settings.data?.focus_minutes ?? 25} /></Field>
               </div>
-              <FormError error={form.error} /><div className="actions"><Submit busy={form.busy}>Iniciar foco</Submit><button type="button" className="btn" onClick={() => setBreakUntil(breakRemaining ? null : Date.now() + 60000 * (settings.data?.break_minutes ?? 5))}>{breakRemaining ? 'Encerrar intervalo' : 'Iniciar intervalo'}</button></div>
+              <FormError error={form.error} /><div className="actions"><Submit busy={form.busy}>Iniciar estudos</Submit>{breakStarted === undefined && <button type="button" className="btn" onClick={() => setBreakStarted(Date.now())}>Iniciar intervalo</button>}</div>
             </form>
           </>}
-          <FormError error={action.error} />
         </div>}</DataView>
       </Panel>
       <Panel title="Tempo de estudo" icon={Target}><DataView result={stats}>{(items) => <div className="stack">
@@ -250,9 +237,9 @@ export function Performance() {
     <PageTitle title="Desempenho" description="Acompanhe suas revisões, retenção e tempo de estudo."><a className="btn" href="/api/exports/pdf?kind=reports"><Download size={16} />Exportar relatório</a></PageTitle>
     <DataView result={result}>{(data) => <div className="sections">
       <div className="grid-four">
-        <Metric label="Revisões registradas" value={data.reviews} icon={BrainCircuit} color="indigo" />
+        <Metric label="Revisões registradas" value={data.reviews} icon={BrainCircuit} color="mint" />
         <Metric label="Taxa de acerto" value={percent(data.accuracy)} icon={Target} color="green" />
-        <Metric label="Retenção estimada" value={percent(data.retention)} note={data.retention_count + ' cartões'} icon={Activity} color="cyan" />
+        <Metric label="Retenção estimada" value={percent(data.retention)} note={data.retention_count + ' cartões'} icon={Activity} color="teal" />
         <Metric label="Tempo de estudo" value={readableMinutes(data.minutes)} icon={Clock3} color="gold" />
       </div>
       <div className="grid-two"><Panel title="Revisões" icon={BrainCircuit}><StudyChart data={data.daily} /></Panel><Panel title="Tempo de estudo" icon={Clock3}><StudyChart data={data.daily} study /></Panel></div>

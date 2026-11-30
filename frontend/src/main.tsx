@@ -13,6 +13,8 @@ import { Tutor } from './tutor'
 import { params, useData } from './api'
 import { DataView, Empty, Modal } from './ui'
 import './style.css'
+import { FocusDock } from './focus'
+import studyFlowMark from './assets/studyflow-mark.png'
 
 const groups = [
   { title: '', links: [{ title: 'Início', path: '/', icon: House }] },
@@ -85,10 +87,14 @@ function App() {
     return () => window.removeEventListener('keydown', handler)
   }, [])
   return <div className="app">
+    <div className="app-ambience" aria-hidden="true" />
     <a className="skip-link" href="#content">Pular para o conteúdo</a>
     {navOpen && <button className="nav-overlay" aria-label="Fechar menu" onClick={() => setNavOpen(false)} />}
     <aside className={'sidebar' + (navOpen ? ' visible' : '')}>
-      <Link className="brand" to="/" onClick={() => setNavOpen(false)}><span className="brand-icon"><Layers3 size={22} /></span><span>Study<span>Flow</span></span></Link>
+      <Link className="brand" to="/" onClick={() => setNavOpen(false)}>
+        <img className="brand-icon" src={studyFlowMark} alt="" width={42} height={42} />
+        <span>Study<span>Flow</span></span>
+      </Link>
       <nav aria-label="Navegação principal">{groups.map((group) => <div className="nav-group" key={group.title}>
         {group.title && <p>{group.title}</p>}{group.links.map(({ path, title, icon: Icon }) =>
           <NavLink end to={path} key={path} onClick={() => setNavOpen(false)}><Icon size={17} /><span>{title}</span></NavLink>)}
@@ -102,11 +108,12 @@ function App() {
         <button className="icon-btn nav-toggle" aria-label={navOpen ? 'Fechar menu' : 'Abrir menu'} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}>{navOpen ? <X size={21} /> : <Menu size={21} />}</button>
         <span className="breadcrumb"><span>Espaço de estudos</span><span aria-hidden="true">/</span><strong>{current?.title}</strong></span>
         <div className="top-actions">
+          <FocusDock />
           <button type="button" className="search-button" aria-label="Buscar no StudyFlow" onClick={() => setSearchOpen(true)}><Search size={17} /><span>Buscar no StudyFlow</span><kbd>Ctrl K</kbd></button>
           <button className="icon-btn theme-button" aria-label={theme === 'dark' ? 'Usar tema claro' : 'Usar tema escuro'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
         </div>
       </header>
-      <main id="content" className="content">
+      <main id="content" className="content route-enter" key={location.pathname}>
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/disciplinas" element={<Academic />} />

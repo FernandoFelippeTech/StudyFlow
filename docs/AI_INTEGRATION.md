@@ -6,6 +6,8 @@ O StudyFlow funciona localmente sem IA configurada. Um teste de conexão envia a
 
 Os arquivos originais ficam no computador. As chamadas contêm apenas o texto necessário à operação, com limites por trecho e mensagem. Os resultados de geração chegam em rascunhos editáveis. Ao aprovar, o aplicativo cria o cartão, o resumo ou a questão com referência ao trecho correspondente. Se nenhuma avaliação foi selecionada, a primeira questão aprovada cria uma avaliação para as demais daquele lote.
 
+Em **Simulados → Gerar simulado com IA**, o título e o tempo escolhidos são aplicados ao simulado montado após a aprovação. Para múltipla escolha, o StudyFlow valida que as alternativas sejam distintas e incluam a resposta esperada antes de disponibilizar as questões para uso.
+
 No Windows, as credenciais ficam no Gerenciador de Credenciais. Backups não carregam chaves nem tokens. O histórico de uso registra provedor, modelo, operação, resultado e contadores de tokens retornados.
 
 ## Gemini API
@@ -26,4 +28,6 @@ O fluxo oficial de uso do plano do ChatGPT admite aplicativos pessoais executado
 
 O backend usa registro dinâmico e callback temporário em `127.0.0.1`, com PKCE, estado, nonce e validação do ID token. O acesso depende da concessão do escopo de uso do plano. A descoberta dos modelos usa o catálogo da conta. A inferência usa a Responses API oficial em streaming com `store: false`. O aplicativo mantém a conversa em SQLite e envia o histórico necessário a cada pedido. A integração não lê conversas da conta ChatGPT nem sessões de outros aplicativos. [Visão geral](https://developers.openai.com/siwc/token-sharing-open-source), [Quickstart](https://developers.openai.com/siwc/quickstart), [Registro e autenticação](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), [Modelos e inferência](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference), [Limitações da prévia](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations), [Exemplo oficial](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt)
 
-Os testes automatizados usam respostas e credenciais simuladas. O teste autenticado de ponta a ponta depende de uma chave Gemini de projeto gratuito ou de uma conta ChatGPT elegível.
+Se a aba de retorno indicar falha de identidade, feche-a e inicie uma nova conexão no StudyFlow. O código de autorização vale para uma única tentativa. Se a mensagem mencionar um horário futuro, sincronize a data e hora do Windows antes de tentar novamente.
+
+Os testes automatizados usam respostas e credenciais simuladas e incluem tokens de identidade assinados com uma chave de teste. O teste autenticado de ponta a ponta depende de uma chave Gemini de projeto gratuito ou de uma conta ChatGPT elegível.

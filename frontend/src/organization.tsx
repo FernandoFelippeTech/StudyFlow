@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Download, FileText, FolderOpen, NotebookPen, Plus, Upload } from 'lucide-react'
 import { api, params, useData, type Card, type Course, type Material, type Note, type Segment, type Semester, type Subject, type Topic } from './api'
 import { asId, asText, shortDate, tags, timestamp } from './format'
 import { DataView, Empty, Field, FormError, Modal, PageTitle, Panel, SubjectFields, Submit, labelStatus, useAction, useForm } from './ui'
 import { Markdown, SavedSource } from './content'
-import { Generate } from './tutor'
+import { Generate, providerNames, type AISettings } from './tutor'
 
 const academicKinds = {
   courses: { label: 'Cursos', singular: 'curso' },
@@ -24,34 +24,48 @@ function StateTabs({ state, onChange }: { state: State; onChange: (value: State)
 }
 
 function AcademicEditor({ kind, item, onClose }: { kind: AcademicKind; item?: AcademicItem; onClose: () => void }) {
+  const navigate = useNavigate()
   const courses = useData<Course[]>('/courses').data ?? []
   const semesters = useData<Semester[]>('/semesters').data ?? []
   const subjects = useData<Subject[]>('/subjects').data ?? []
   const topics = useData<Topic[]>('/topics').data ?? []
   const [course, setCourse] = useState<number | null>(item && 'course_id' in item ? item.course_id : null)
+  const [semester, setSemester] = useState<number | null>(item && 'semester_id' in item ? item.semester_id : null)
   const [subject, setSubject] = useState<number | null>(item && 'subject_id' in item ? item.subject_id : null)
-  const form = useForm('/' + kind + (item ? '/' + item.id : ''), item ? 'PATCH' : 'POST', (data) => ({
+  const [lastSaved, setLastSaved] = useState<AcademicItem>()
+  const creatingSubject = kind === 'subjects' && !item
+  const form = useForm<AcademicItem>('/' + kind + (item ? '/' + item.id : ''), item ? 'PATCH' : 'POST', (data) => ({
     name: asText(data.get('name')), description: asText(data.get('description')), tags: tags(data.get('tags')),
     position: Number(data.get('position')),
     ...(kind === 'courses' && { modality: asText(data.get('modality')) }),
     ...(kind === 'semesters' && { course_id: course, start: data.get('start') || null, end: data.get('end') || null }),
     ...(kind === 'subjects' && { course_id: course, semester_id: asId(data.get('semester_id')), color: data.get('color'), priority: Number(data.get('priority')) }),
     ...(kind === 'topics' && { subject_id: subject, parent_id: asId(data.get('parent_id')) }),
-  }), onClose)
+  }), (created, submitted) => {
+    if (creatingSubject && submitted.get('after_save') !== 'import') {
+      setLastSaved(created)
+      return
+    }
+    onClose()
+    if (creatingSubject) navigate('/biblioteca' + params({ acao: 'importar', disciplina: created.id }))
+  })
   return <Modal title={(item ? 'Editar ' : 'Novo registro de ') + academicKinds[kind].singular} onClose={onClose}>
-    <form onSubmit={form.submit} className="stack">
+    <form key={lastSaved?.id} onSubmit={form.submit} className="stack">
       <div className="form-grid">
         <Field label="Nome"><input name="name" defaultValue={item?.name} maxLength={180} required autoFocus /></Field>
         <Field label="Etiquetas, separadas por vírgula"><input name="tags" defaultValue={item?.tags.join(', ')} /></Field>
         {kind === 'courses' && <Field label="Modalidade"><input name="modality" defaultValue={item && 'modality' in item ? item.modality : 'Graduação'} required /></Field>}
-        {(kind === 'semesters' || kind === 'subjects') && <Field label="Curso"><select name="course_id" value={course ?? ''} onChange={(event) => setCourse(Number(event.target.value) || null)} required>
+        {(kind === 'semesters' || kind === 'subjects') && <Field label="Curso"><select name="course_id" value={course ?? ''} onChange={(event) => {
+          setCourse(asId(event.target.value))
+          setSemester(null)
+        }} required>
           <option value="">Selecione um curso</option>{courses.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select></Field>}
         {kind === 'subjects' && <>
-          <Field label="Semestre"><select name="semester_id" key={course} defaultValue={item && 'semester_id' in item && item.course_id === course ? item.semester_id ?? '' : ''}>
+          <Field label="Semestre"><select name="semester_id" value={semester ?? ''} onChange={(event) => setSemester(asId(event.target.value))}>
             <option value="">Sem semestre</option>{semesters.filter((entry) => entry.course_id === course).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
           </select></Field>
-          <Field label="Cor"><input type="color" name="color" defaultValue={item && 'color' in item ? item.color : '#6366f1'} /></Field>
+          <Field label="Cor"><input type="color" name="color" defaultValue={item && 'color' in item ? item.color : '#1ef170'} /></Field>
           <Field label="Prioridade"><input type="number" name="priority" min="1" max="5" required defaultValue={item && 'priority' in item ? item.priority : 1} /></Field>
         </>}
         {kind === 'semesters' && <>
@@ -67,8 +81,13 @@ function AcademicEditor({ kind, item, onClose }: { kind: AcademicKind; item?: Ac
         <Field label="Ordem de exibição"><input type="number" name="position" defaultValue={item?.position ?? 0} /></Field>
       </div>
       <Field label="Descrição"><textarea name="description" defaultValue={item?.description} maxLength={20000} /></Field>
-      <FormError error={form.error} /><div className="actions"><Submit busy={form.busy} /></div>
+      <FormError error={form.error} />
+      <div className="actions">{creatingSubject ? <>
+        <button type="submit" className="btn" disabled={form.busy}>Salvar e limpar</button>
+        <button type="submit" name="after_save" value="import" className="btn primary" disabled={form.busy}>Salvar e importar material</button>
+      </> : <Submit busy={form.busy} />}</div>
     </form>
+    <div aria-live="polite" role="status">{form.busy && creatingSubject ? 'Salvando…' : lastSaved ? 'Disciplina salva: ' + lastSaved.name : ''}</div>
   </Modal>
 }
 
@@ -125,7 +144,10 @@ export function Academic() {
           return <article key={item.id} className={'list-item' + (kind === 'subjects' && Number(query.get('item')) === item.id ? ' highlighted' : '')}>
             <div><h3 className="row">{'color' in item && <i className="dot" style={{ backgroundColor: item.color }} />}{item.name}</h3>
               {meta && <small>{meta}</small>}{item.description && <p>{item.description}</p>}{Boolean(item.tags.length) && <small>{item.tags.join(' · ')}</small>}</div>
-            <RecordActions path={'/' + kind} item={item} state={state} onEdit={() => setEditor(item)} />
+            <div className="stack">
+              {kind === 'subjects' && state === 'active' && <Link className="btn small" to={'/flashcards' + params({ disciplina: item.id })}>Estudar disciplina</Link>}
+              <RecordActions path={'/' + kind} item={item} state={state} onEdit={() => setEditor(item)} />
+            </div>
           </article>
         })}</div> : <Empty title="Nenhum registro" text={kind === 'subjects' && !courses.length && state === 'active' && !filter ? 'Cadastre um curso para organizar suas disciplinas.' : 'Os registros correspondentes aparecerão aqui.'}>
           {kind === 'subjects' && !courses.length && state === 'active' && !filter && <button className="btn small" onClick={() => { setKind('courses'); setEditor(true) }}>Cadastrar curso</button>}
@@ -136,17 +158,29 @@ export function Academic() {
   </>
 }
 
-function ImportMaterial({ onClose }: { onClose: () => void }) {
+function ImportMaterial({ initialSubject, onClose }: { initialSubject: number | null; onClose: () => void }) {
+  const navigate = useNavigate()
   const [mode, setMode] = useState<'file' | 'text'>('file')
-  const [subject, setSubject] = useState<number | null>(null)
+  const [subject, setSubject] = useState(initialSubject)
+  const ai = useData<AISettings>('/ai/settings').data
+  const provider = ai?.provider
+  const ready = provider === 'openai' ? ai?.openai_plan_authorized && ai.model : ai?.gemini_configured && ai.gemini_free_tier
+  const [authorizedProvider, setAuthorizedProvider] = useState<AISettings['provider']>()
+  const [cardCount, setCardCount] = useState(5)
+  const autoProvider = ready && provider === authorizedProvider ? provider : undefined
   const [files, setFiles] = useState<File[]>([])
   const [progress, setProgress] = useState(0)
   const [failures, setFailures] = useState<string[]>([])
   const subjects = useData<Subject[]>('/subjects').data ?? []
   const upload = useAction()
+  function finishImport() {
+    onClose()
+    if (autoProvider) navigate('/tutor?aba=rascunhos')
+  }
   const manual = useForm('/materials/text', 'POST', (data) => ({
     name: asText(data.get('name')), body: String(data.get('body')), subject_id: subject,
-  }), onClose)
+    ...(autoProvider && { auto_provider: autoProvider, card_count: cardCount }),
+  }), finishImport)
 
   async function sendFiles() {
     const errors: string[] = []
@@ -158,6 +192,10 @@ function ImportMaterial({ onClose }: { onClose: () => void }) {
         const body = new FormData()
         body.set('file', file)
         if (subject !== null) body.set('subject_id', String(subject))
+        if (autoProvider) {
+          body.set('auto_provider', autoProvider)
+          body.set('card_count', String(cardCount))
+        }
         try {
           await api('/materials', 'POST', body)
         } catch (cause) {
@@ -169,7 +207,7 @@ function ImportMaterial({ onClose }: { onClose: () => void }) {
       }
       setFailures(errors)
       if (remaining.length) setFiles(remaining)
-      else onClose()
+      else finishImport()
     })
   }
 
@@ -179,6 +217,20 @@ function ImportMaterial({ onClose }: { onClose: () => void }) {
     setFailures(chosen.length > 25 ? ['Selecione no máximo 25 arquivos por lote.'] : [])
     setFiles(chosen.length > 25 ? [] : chosen)
   }
+
+  const generation = <fieldset className="stack" disabled={upload.busy || manual.busy}>
+    <legend>Flashcards a partir do material</legend>
+    {ready && provider ? <>
+      <label className="toggle">
+        <input type="checkbox" checked={autoProvider === provider} onChange={(event) => setAuthorizedProvider(event.target.checked ? provider : undefined)} />
+        Gerar flashcards assim que o texto for extraído
+      </label>
+      {autoProvider && <>
+        <p className="muted">Autorizo enviar trechos dos materiais desta importação para {providerNames[autoProvider]}. Os cartões ficam aguardando aprovação.</p>
+        <Field label="Máximo de cartões por material"><input type="number" min={1} max={20} required value={cardCount || ''} onChange={(event) => setCardCount(Number(event.target.value))} /></Field>
+      </>}
+    </> : <p className="muted">Configure um provedor de IA para gerar flashcards durante a importação.</p>}
+  </fieldset>
 
   return <Modal title="Importar material" onClose={upload.busy ? () => undefined : onClose}>
     <div className="tabs">
@@ -196,6 +248,7 @@ function ImportMaterial({ onClose }: { onClose: () => void }) {
         {files.length > 0 && <p>{files.length} {files.length === 1 ? 'arquivo selecionado' : 'arquivos selecionados'}</p>}
       </fieldset>
       <SubjectFields subjects={subjects} subject={subject} onChange={setSubject} />
+      {generation}
       {upload.busy && <progress aria-label="Progresso da importação" value={progress} max={files.length} />}
       {failures.map((message, index) => <FormError key={index} error={message} />)}
       <FormError error={upload.error} />
@@ -204,6 +257,7 @@ function ImportMaterial({ onClose }: { onClose: () => void }) {
       <Field label="Nome"><input name="name" maxLength={160} required autoFocus /></Field>
       <Field label="Conteúdo"><textarea name="body" maxLength={300000} rows={7} required /></Field>
       <SubjectFields subjects={subjects} subject={subject} onChange={setSubject} />
+      {generation}
       <FormError error={manual.error} /><div className="actions"><Submit busy={manual.busy}>Importar</Submit></div>
     </form>}
   </Modal>
@@ -274,7 +328,7 @@ export function Library() {
         }}</DataView>
       </div>
     </Panel>
-    {(importing || search.get('acao') === 'importar') && <ImportMaterial onClose={() => { setImporting(false); if (search.has('acao')) setSearch({}) }} />}
+    {(importing || search.get('acao') === 'importar') && <ImportMaterial initialSubject={asId(search.get('disciplina'))} onClose={() => { setImporting(false); if (search.has('acao')) setSearch({}) }} />}
     {classify && <Classify item={classify} onClose={() => setClassify(null)} />}
     {selected && !trash && <MaterialPreview item={selected} segmentId={Number(search.get('segmento'))} onClose={() => setSearch({})} />}
   </>

@@ -4,7 +4,7 @@ Aplicação pessoal de estudos em português brasileiro. Organize disciplinas e 
 
 ## Executar no Windows
 
-Requisitos validados neste ambiente: Python 3.13.17, Node.js 26.13.1, npm 11.20.0, Git 2.56.1 e PowerShell 5.1.
+O ambiente de referência usa Python 3.13, Node.js 26 com npm e PowerShell 5.1.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
@@ -21,7 +21,13 @@ O bypass vale para cada processo invocado. Quando sua política permite scripts 
 
 ## Primeira importação
 
-Cadastre um curso e uma disciplina em **Disciplinas**. Na **Biblioteca**, clique em **Importar material**, escolha a disciplina se desejar e selecione um arquivo ou insira texto. Abra o material para conferir a extração e use **Classificar** para ajustar os tópicos. A fila aparece nas configurações.
+Cadastre um curso e uma disciplina em **Disciplinas**. Use **Salvar e importar material** ou abra **Biblioteca → Importar material** para enviar um arquivo ou inserir texto. Abra o material para conferir a extração e use **Classificar** para ajustar os tópicos. A fila fica em **Tutor → Rascunhos e tarefas**.
+
+Depois de conectar um provedor de IA, você pode autorizar a geração de flashcards durante a importação ou gerar uma avaliação em **Simulados**. Em **Início → Iniciar estudos**, escolha uma disciplina para iniciar o Pomodoro.
+
+## Dados locais
+
+O servidor escuta em `127.0.0.1`. O banco, os materiais e os backups padrão ficam em `storage/`. As credenciais de IA ficam no Gerenciador de Credenciais do Windows. A opção de configurar outro destino de backup está no [guia do usuário](docs/USER_GUIDE.md).
 
 ## Desenvolvimento
 

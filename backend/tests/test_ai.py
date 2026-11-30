@@ -172,6 +172,39 @@ def test_openai_requires_completed_stream(monkeypatch):
         providers.openai_infer("cofre", "conexão", "modelo", "instruções", "pedido", {})
 
 
+@pytest.mark.parametrize("offset, nonce, valid", [(3, "esperado", True), (30, "esperado", False),
+                                                   (0, "outro", False)])
+def test_openai_signed_identity_with_clock_tolerance(monkeypatch, offset, nonce, valid):
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from app import providers
+
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public = jwt.algorithms.RSAAlgorithm.to_jwk(private.public_key(), as_dict=True)
+    public["kid"] = "assinatura-teste"
+    key_url = providers.AUTH + "/published-keys.json"
+
+    def request(method, url):
+        assert method == "GET"
+        if url == providers.AUTH + "/.well-known/openid-configuration":
+            return {"issuer": providers.AUTH, "jwks_uri": key_url}
+        assert url == key_url
+        return {"keys": [public]}
+
+    monkeypatch.setattr(providers, "json_request", request)
+    issued = int(time.time()) + offset
+    token = jwt.encode({"iat": issued, "exp": issued + 120, "iss": providers.AUTH,
+                        "aud": "oaiapp_teste", "sub": "pessoa", "nonce": nonce},
+                       private, algorithm="RS256", headers={"kid": public["kid"]})
+    if valid:
+        assert providers.verify_identity(token, "oaiapp_teste", "esperado")["sub"] == "pessoa"
+    else:
+        with pytest.raises(HTTPException) as failure:
+            providers.verify_identity(token, "oaiapp_teste", "esperado")
+        assert failure.value.status_code == 403
+
+
 def test_tutor_persists_messages_and_resolves_real_citations(ai_client, monkeypatch):
     from app import ai
 
@@ -204,3 +237,98 @@ def test_consent_cannot_route_to_a_different_active_provider(ai_client):
     })
     assert response.status_code == 409
     assert "provedor ativo mudou" in response.json()["detail"]
+
+
+def test_approve_generated_exam_with_objective_scoring(tmp_path, monkeypatch):
+    from app import ai
+    from app.main import make_app
+
+    monkeypatch.setattr(ai, "connection", lambda session, provider: {
+        "provider": provider, "model": "teste", "connection_id": "simulada",
+    })
+    def infer(_session, _selected, _instructions, prompt, _schema):
+        values = json.loads(prompt)
+        assert values["dificuldade"] == "difícil"
+        return {"items": [{
+            "prompt": f"Questão de teste {i}", "expected": "ATP", "explanation": "O texto cita ATP.",
+            "options": ["ATP", "DNA", "Glicose", "Água"], "source_id": values["trechos"][0]["id"],
+        } for i in range(2)]}, {}
+
+    monkeypatch.setattr(ai, "infer", infer)
+    with TestClient(make_app(tmp_path)) as client:
+        material = client.post("/api/materials/text", json={"name": "Aula", "body": "A aula cita ATP."}).json()
+        for _ in range(60):
+            if client.get("/api/materials").json()[0]["status"] == "extracted":
+                break
+            time.sleep(.1)
+        payload = {"kind": "questions", "provider": "gemini", "material_id": material["id"],
+                   "exam_title": "Avaliação criada com IA", "exam_minutes": 20, "difficulty": "difícil",
+                   "question_kind": "múltipla escolha", "count": 2}
+        assert client.post("/api/ai/generate", json=payload).status_code == 403
+        response = client.post("/api/ai/generate", json={**payload, "consent": True})
+        assert response.status_code == 201, response.text
+        job_id = response.json()["id"]
+        for _ in range(60):
+            drafts = client.get(f"/api/ai/drafts?job_id={job_id}").json()
+            if len(drafts) == 2:
+                break
+            time.sleep(.1)
+        assert len(drafts) == 2
+        assert client.get("/api/exams").json() == []
+        invalid = client.patch(f"/api/ai/drafts/{drafts[0]['id']}", json={"content": {"expected": "Não listado"}})
+        assert invalid.status_code == 422
+        route = f"/api/ai/jobs/{job_id}/approve-exam"
+        result = client.post(route)
+        assert result.is_success, result.text
+        exam_id = result.json()["exam_id"]
+        assert result.json()["approved"] == 2
+        assert client.post(route).json() == {"exam_id": exam_id, "approved": 0}
+        exam = client.get(f"/api/exams/{exam_id}").json()
+        assert exam["name"] == payload["exam_title"] and exam["minutes"] == 20
+        assert all(q["options"] == ["ATP", "DNA", "Glicose", "Água"] for q in exam["questions"])
+        assert all(q["source_id"] and q["difficulty"] == "difícil" for q in exam["questions"])
+        attempt = client.post(f"/api/exams/{exam_id}/attempts").json()
+        for question in attempt["questions"]:
+            assert "expected" not in question
+            answered = client.put(f"/api/attempts/{attempt['id']}/answers",
+                                  json={"question_id": question["id"], "body": "ATP"})
+            assert answered.is_success, answered.text
+        assert client.post(f"/api/attempts/{attempt['id']}/finish").json()["score"] == 1
+
+
+def test_import_queues_flashcards_after_extracting_only_authorized_material(tmp_path, monkeypatch):
+    from app import ai
+    from app.main import make_app
+
+    monkeypatch.setattr(ai, "connection", lambda session, provider: {
+        "provider": provider, "model": "teste", "connection_id": "simulada",
+    })
+    sent = []
+
+    def infer(_session, _selected, _instructions, prompt, _schema):
+        request = json.loads(prompt)
+        sent.append(request)
+        return {"items": [{"front": "O que identifica uma linha?", "back": "A chave primária.",
+                           "source_id": request["trechos"][0]["id"]}]}, {}
+
+    monkeypatch.setattr(ai, "infer", infer)
+    with TestClient(make_app(tmp_path)) as client:
+        create = client.post("/api/materials/text", json={"name": "Outro", "body": "Texto privado"})
+        assert create.status_code == 201
+        response = client.post("/api/materials", files={"file": ("aula.txt", b"A chave primaria identifica uma linha.")},
+                               data={"auto_provider": "gemini", "card_count": "2"})
+        assert response.status_code == 201, response.text
+        for _ in range(60):
+            drafts = client.get("/api/ai/drafts").json()
+            if drafts:
+                break
+            time.sleep(0.1)
+        assert len(drafts) == 1
+        assert drafts[0]["source"]["material_id"] == response.json()["id"]
+        assert [part["text"] for part in sent[0]["trechos"]] == ["A chave primaria identifica uma linha."]
+        assert sent[0]["limite"] == 2
+        assert client.get("/api/cards").json() == []
+        duplicate = client.post("/api/materials", files={"file": ("aula.txt", b"A chave primaria identifica uma linha.")},
+                                data={"auto_provider": "gemini"})
+        assert duplicate.status_code == 409
+        assert len([job for job in client.get("/api/jobs").json() if job["kind"] == "ai_generate"]) == 1

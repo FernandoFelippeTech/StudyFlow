@@ -8,7 +8,7 @@ export default function Chart({ data, metric, label }: { data: { day: string; mi
           <XAxis dataKey="label" stroke="var(--dim)" tickLine={false} fontSize={11} />
           <YAxis stroke="var(--dim)" tickLine={false} allowDecimals={false} fontSize={11} />
           <Tooltip contentStyle={{ background: 'var(--panel-soft)', borderColor: 'var(--line)', color: 'var(--text)' }} cursor={{ fill: 'var(--hover)' }} />
-          <Bar dataKey={metric} name={label} radius={[5, 5, 0, 0]} fill="var(--violet)" maxBarSize={24} />
+          <Bar dataKey={metric} name={label} radius={[5, 5, 0, 0]} fill="var(--accent)" maxBarSize={24} />
         </BarChart>
       </ResponsiveContainer>
 }

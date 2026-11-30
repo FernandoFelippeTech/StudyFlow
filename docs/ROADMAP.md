@@ -1,10 +1,9 @@
-# Plano técnico
-1. Configurar ambiente, esquema, migrações e interface base.
-2. Validar CRUD acadêmico, ingestão, consulta e originais.
-3. Integrar provedor externo, fila persistente, geração estruturada e aprovação.
-4. Implementar cartões, FSRS, avaliações e histórico de erros.
-5. Entregar simulados, tutor e resumos.
-6. Integrar notas, calendário, planejamento e temporizador.
-7. Calcular métricas e ligar o painel às ações diárias.
-8. Implementar exportação, backup e configurações.
-9. Executar testes isolados, verificação em navegador e revisão funcional.
+# Roadmap
+
+1. Validar a conexão real do Gemini com uma conta autorizada.
+2. Adicionar classificação assistida de materiais e cancelamento de gerações em andamento.
+3. Completar a revisão discursiva com rubricas, o salvamento automático de notas e a visão semanal do calendário.
+4. Adicionar exportação APKG e gestão de mídia dos cartões.
+5. Avaliar mapas mentais, empacotamento desktop e opções de hospedagem.
+
+Consulte o [estado atual](PROJECT_STATUS.md) para detalhes do que já está disponível.

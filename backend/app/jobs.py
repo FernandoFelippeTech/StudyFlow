@@ -85,7 +85,9 @@ async def worker(app):
 
 @router.get("/jobs")
 def jobs(session=Depends(db)):
-    return [row(job, omit=("payload",)) for job in session.scalars(select(m.Job).order_by(m.Job.id.desc()).limit(200))]
+    return [{**row(job, omit=("payload",)), "exam_title": job.payload.get("exam_title"),
+             "exam_id": job.payload.get("exam_id") if job.payload.get("exam_title") else None}
+            for job in session.scalars(select(m.Job).order_by(m.Job.id.desc()).limit(200))]
 
 
 @router.post("/jobs/{job_id}/cancel")

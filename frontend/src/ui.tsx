@@ -47,9 +47,11 @@ export function SubjectFields({ subjects, topics, subject, topic, onChange, requ
   </>
 }
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children, className = '' }: {
+  title: string; onClose: () => void; children: ReactNode; className?: string
+}) {
   const id = useId()
-  return <dialog open className="modal" aria-labelledby={id}
+  return <dialog open className={'modal ' + className} aria-labelledby={id}
     ref={(node) => { if (node && !node.matches(':modal')) { node.close(); node.showModal() } }}
     onCancel={(event) => { event.preventDefault(); onClose() }}>
     <div className="modal-title"><h2 id={id}>{title}</h2><button type="button" aria-label="Fechar" className="icon-btn" onClick={onClose}><X size={20} /></button></div>
@@ -61,12 +63,12 @@ export function useAction() {
   const cache = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  async function run<T>(operation: () => Promise<T>, success?: (data: T) => void) {
+  async function run<T>(operation: () => Promise<T>, success?: (data: T) => void | Promise<void>) {
     setBusy(true)
     setError('')
     try {
       const data = await operation()
-      success?.(data)
+      await success?.(data)
       await cache.invalidateQueries()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Não foi possível concluir a operação.')
@@ -77,12 +79,13 @@ export function useAction() {
   return { busy, error, run, clear: () => setError('') }
 }
 
-export function useForm<T = unknown>(path: string, method: string, payload: (data: FormData) => unknown, onSuccess?: (data: T) => void) {
+export function useForm<T = unknown>(path: string, method: string, payload: (data: FormData) => unknown,
+  onSuccess?: (data: T, submitted: FormData) => void) {
   const action = useAction()
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const data = new FormData(event.currentTarget)
-    void action.run(() => api<T>(path, method, payload(data)), onSuccess)
+    const data = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter)
+    void action.run(() => api<T>(path, method, payload(data)), (saved) => onSuccess?.(saved, data))
   }
   return { ...action, submit }
 }

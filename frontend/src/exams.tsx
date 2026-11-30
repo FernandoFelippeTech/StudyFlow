@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ClipboardCheck, Download, Plus } from 'lucide-react'
 import { api, useData, type Named, type Subject, type Topic } from './api'
 import { asId, asText, timestamp } from './format'
 import { DataView, Empty, Field, FormError, Modal, PageTitle, Panel, SubjectFields, Submit, useAction, useForm } from './ui'
 import { Markdown, SavedSource } from './content'
-import { Generate } from './tutor'
+import { Generate, type Job } from './tutor'
 
 const questionKinds = ['múltipla escolha', 'verdadeiro ou falso', 'lacuna', 'discursiva', 'código', 'erro', 'prática']
 const objectiveKinds = ['múltipla escolha', 'verdadeiro ou falso', 'lacuna']
@@ -61,12 +61,13 @@ function ExamEditor({ onClose }: { onClose: () => void }) {
   </form></Modal>
 }
 
-function ExamDetails({ item, onClose }: { item: Exam; onClose: () => void }) {
+function ExamDetails({ item, onClose, onStart, busy }: { item: Exam; onClose: () => void; onStart: () => void; busy: boolean }) {
   const details = useData<Exam & { questions: Question[] }>('/exams/' + item.id)
   const [generate, setGenerate] = useState(false)
   return generate ? <Generate kind="questions" examId={item.id} onClose={() => setGenerate(false)} /> : <Modal title={item.name} onClose={onClose}>
     <div className="stack">
-      <div className="actions"><a className="btn small" href={'/api/exports/pdf?kind=exams&id=' + item.id}><Download size={15} />Exportar PDF</a><button className="btn small" onClick={() => setGenerate(true)}>Gerar questões com IA</button></div>
+      <div className="actions"><button className="btn small primary" disabled={busy} onClick={onStart}>Iniciar simulado</button>
+        <a className="btn small" href={'/api/exports/pdf?kind=exams&id=' + item.id}><Download size={15} />Exportar PDF</a><button className="btn small" onClick={() => setGenerate(true)}>Gerar questões com IA</button></div>
       {item.description && <p>{item.description}</p>}
       <DataView result={details}>{({ questions }) => questions.map((question, index) => <details key={question.id} className="segment">
         <summary>Questão {index + 1} · {question.kind}</summary><Markdown body={question.prompt} /><p><strong>Resposta esperada</strong></p><Markdown body={question.expected ?? ''} />
@@ -134,17 +135,34 @@ function ExamAttempt({ id, onClose }: { id: number; onClose: () => void }) {
 export function Exams() {
   const [query, setQuery] = useSearchParams()
   const [editor, setEditor] = useState(false)
+  const [generate, setGenerate] = useState(false)
   const [details, setDetails] = useState<Exam | null>(null)
   const [filter, setFilter] = useState('')
   const result = useData<Exam[]>('/exams')
+  const generations = useData<Job[]>('/jobs', true, 3000)
   const attempts = useData<AttemptSummary[]>('/attempts')
   const action = useAction()
   const id = Number(query.get('tentativa'))
+  const selected = details ?? result.data?.find((item) => item.id === Number(query.get('simulado')))
+  const namedJobs = generations.data?.filter((job) => job.exam_title).slice(0, 5) ?? []
+  function start(item: Exam) {
+    void action.run(() => api<Attempt>('/exams/' + item.id + '/attempts', 'POST'), (entry) => {
+      setDetails(null)
+      setQuery({ tentativa: String(entry.id) })
+    })
+  }
   return <>
     <PageTitle title="Simulados" description="Crie avaliações, pratique com tempo limite e consulte suas correções.">
-      <button className="btn primary" onClick={() => setEditor(true)}><Plus size={17} />Novo simulado</button>
+      <button className="btn" onClick={() => setEditor(true)}><Plus size={17} />Novo simulado</button>
+      <button className="btn primary" onClick={() => setGenerate(true)}>Gerar simulado com IA</button>
     </PageTitle>
     <div className="sections">
+      {namedJobs.length > 0 && <Panel title="Gerações de simulados">
+        <div className="stack">{namedJobs.map((job) => <Link className="list-item" to={'/tutor?aba=rascunhos&tarefa=' + job.id} key={job.id}>
+          <div><strong>{job.exam_title}</strong><small>{({ pending: 'Na fila', running: 'Gerando', done: 'Geração concluída', failed: 'Falha na geração', cancelled: 'Cancelado' })[job.status] ?? job.status}</small></div>
+          <span>Ver geração</span>
+        </Link>)}</div>
+      </Panel>}
       <Panel title="Seus simulados" icon={ClipboardCheck}>
         <div className="stack"><Field label="Buscar pelo título"><input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} /></Field>
           <FormError error={action.error} />
@@ -153,7 +171,7 @@ export function Exams() {
             return visible.length ? visible.map((item) => <article className="list-item" key={item.id}>
               <div><h3>{item.name}</h3><small>{item.minutes ? item.minutes + ' minutos' : 'Sem limite de tempo'} · {item.immediate ? 'Correção imediata' : 'Correção ao finalizar'}</small></div>
               <div className="actions"><button className="btn small" onClick={() => setDetails(item)}>Ver questões</button><button className="btn small primary" disabled={action.busy}
-                onClick={() => action.run(() => api<Attempt>('/exams/' + item.id + '/attempts', 'POST'), (entry) => setQuery({ tentativa: String(entry.id) }))}>Iniciar simulado</button></div>
+                onClick={() => start(item)}>Iniciar simulado</button></div>
             </article>) : <Empty icon={ClipboardCheck} title="Nenhum simulado encontrado" text="Adicione questões para começar sua primeira avaliação." />
           }}</DataView>
         </div>
@@ -166,7 +184,9 @@ export function Exams() {
       </Panel>
     </div>
     {editor && <ExamEditor onClose={() => setEditor(false)} />}
-    {details && <ExamDetails item={details} onClose={() => setDetails(null)} />}
+    {generate && <Generate kind="questions" newExam onClose={() => setGenerate(false)} />}
+    {selected && <ExamDetails item={selected} busy={action.busy} onStart={() => start(selected)}
+      onClose={() => { setDetails(null); if (query.has('simulado')) setQuery({}) }} />}
     {id > 0 && <ExamAttempt key={id} id={id} onClose={() => setQuery({})} />}
   </>
 }

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from io import BytesIO
 from pathlib import Path
+from typing import Annotated, Literal
 from zipfile import ZipFile
 
 from docx import Document
@@ -31,7 +32,11 @@ def original(root, item):
     return root / "documents" / (item.digest + item.ext)
 
 
-def store(root, session, filename, content, subject_id):
+AutoProvider = Literal["openai", "gemini"]
+CardCount = Annotated[int, Field(ge=1, le=20)]
+
+
+def store(root, session, filename, content, subject_id, auto_provider=None, card_count=5):
     filename = re.split(r"[/\\]", filename)[-1].strip()
     ext = Path(filename).suffix.lower()
     if ext not in FORMATS:
@@ -44,6 +49,11 @@ def store(root, session, filename, content, subject_id):
         raise HTTPException(422, "O conteúdo não corresponde ao formato declarado.")
     if subject_id is not None:
         get(session, m.Subject, subject_id)
+    generation = None
+    if auto_provider:
+        from .ai import import_generation
+
+        generation = import_generation(session, auto_provider, subject_id, card_count)
     item = m.Material(name=filename[:250], ext=ext, size=len(content), subject_id=subject_id,
                       digest=hashlib.sha256(content).hexdigest())
     session.add(item)
@@ -56,6 +66,11 @@ def store(root, session, filename, content, subject_id):
     try:
         target.write_bytes(content)
         session.add(m.Job(kind="extract", material_id=item.id))
+        if generation is not None:
+            session.flush()
+            session.add(m.Job(kind="ai_generate", material_id=item.id, payload={
+                **generation, "material_id": item.id, "material_digest": item.digest,
+            }))
         session.commit()
     except Exception:
         target.unlink(missing_ok=True)
@@ -64,23 +79,28 @@ def store(root, session, filename, content, subject_id):
 
 
 @router.post("/materials", status_code=201)
-def upload(request: Request, file: UploadFile = File(), subject_id: int | None = Form(None), session=Depends(db)):
+def upload(request: Request, file: UploadFile = File(), subject_id: int | None = Form(None),
+           auto_provider: AutoProvider | None = Form(None), card_count: int = Form(5, ge=1, le=20),
+           session=Depends(db)):
     limit = int(os.getenv("STUDYFLOW_MAX_UPLOAD_MB", "30")) * 1024 * 1024
     content = file.file.read(limit + 1)
     if len(content) > limit:
         raise HTTPException(413, "O arquivo excede o limite de importação.")
-    return store(request.app.state.root, session, file.filename or "", content, subject_id)
+    return store(request.app.state.root, session, file.filename or "", content, subject_id, auto_provider, card_count)
 
 
 class Manual(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     body: str = Field(min_length=1, max_length=300000)
     subject_id: int | None = None
+    auto_provider: AutoProvider | None = None
+    card_count: CardCount = 5
 
 
 @router.post("/materials/text", status_code=201)
 def manual(body: Manual, request: Request, session=Depends(db)):
-    return store(request.app.state.root, session, body.name + ".txt", body.body.encode(), body.subject_id)
+    return store(request.app.state.root, session, body.name + ".txt", body.body.encode(),
+                 body.subject_id, body.auto_provider, body.card_count)
 
 
 @router.get("/materials")

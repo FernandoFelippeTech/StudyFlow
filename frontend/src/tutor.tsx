@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { BrainCircuit, Clock3, MessageSquare, Plus, ShieldCheck, Sparkles } from 'lucide-react'
 import { api, params, useData, type Course, type Material, type Named, type Source, type Subject, type Topic } from './api'
 import { asId, asText, timestamp } from './format'
@@ -10,14 +10,15 @@ type Provider = 'gemini' | 'openai'
 const providerNames = { gemini: 'Google Gemini', openai: 'ChatGPT' }
 const usageUrl = 'https://chatgpt.com/settings/usage'
 type Usage = { id: number; provider: Provider; model: string; status: string; created: string; metrics: Record<string, string | number> }
-type AISettings = {
+export type AISettings = {
   provider: Provider; model: string | null; gemini_configured: boolean; gemini_free_tier: boolean; gemini_models: string[]
   openai_connected: boolean; openai_plan_authorized: boolean; openai_account: string | null; openai_models: { slug: string; display_name: string }[]
   usage: Usage[]; remote_revocation_confirmed?: boolean
 }
+export { providerNames }
 type Generation = 'cards' | 'summary' | 'questions'
 const generationNames = { cards: 'Flashcards', summary: 'Resumo', questions: 'Questões' }
-type Job = { id: number; kind: string; status: string; error?: string; created: string; material_id: number | null }
+export type Job = { id: number; kind: string; status: string; error?: string; created: string; material_id: number | null; exam_title?: string | null; exam_id?: number | null }
 type Draft = { id: number; kind: Generation; status: string; content: Record<string, string>; source: Source | null; created: string }
 type Conversation = Named & { mode: 'materiais' | 'geral'; course_id: number | null; subject_id: number | null; topic_id: number | null }
 type Message = { id: number; role: string; body: string; sources: Source[]; created: string }
@@ -106,9 +107,11 @@ function Scope({ course, setCourse, subject, setSubject }: { course: number | nu
   </>
 }
 
-export function Generate({ kind, materialId, examId, onClose }: { kind: Generation; materialId?: number; examId?: number; onClose: () => void }) {
+export function Generate({ kind, materialId, examId, newExam = false, initialSubject, onClose }: {
+  kind: Generation; materialId?: number; examId?: number; newExam?: boolean; initialSubject?: number | null; onClose: () => void
+}) {
   const [course, setCourse] = useState<number | null>(null)
-  const [subject, setSubject] = useState<number | null>(null)
+  const [subject, setSubject] = useState<number | null>(initialSubject ?? null)
   const [consentedProvider, setConsentedProvider] = useState<Provider>()
   const [job, setJob] = useState<Job | null>(null)
   const materials = useData<Material[]>('/materials').data ?? []
@@ -120,11 +123,23 @@ export function Generate({ kind, materialId, examId, onClose }: { kind: Generati
     kind, consent, provider, course_id: course, subject_id: subject, topic_id: asId(data.get('topic_id')), query: asText(data.get('query')),
     material_id: materialId || asId(data.get('material_id')), start_page: asId(data.get('start_page')), end_page: asId(data.get('end_page')),
     count: Number(data.get('count') || 1), exam_id: examId,
+    ...(newExam && { exam_title: asText(data.get('exam_title')), exam_minutes: asId(data.get('exam_minutes')),
+      question_kind: data.get('question_kind'), difficulty: data.get('difficulty') }),
   }), (value) => { setConsent(false); setJob(value) })
-  return <Modal title={'Gerar com IA · ' + generationNames[kind]} onClose={onClose}>
+  return <Modal title={newExam ? 'Gerar simulado com IA' : 'Gerar com IA · ' + generationNames[kind]} onClose={onClose}>
     {job ? <Empty title="Geração enfileirada" text="Revise o resultado antes de incorporá-lo ao seu estudo." icon={Clock3}>
-      <Link className="btn primary" onClick={onClose} to={'/tutor' + params({ aba: 'rascunhos', tarefa: job.id })}>Acompanhar rascunhos</Link>
+      <Link className="btn primary" onClick={onClose} to={'/tutor' + params({ aba: 'rascunhos', tarefa: job.id })}>{newExam ? 'Revisar questões geradas' : 'Acompanhar rascunhos'}</Link>
     </Empty> : <form className="stack" onSubmit={form.submit}>
+      {newExam && <>
+        <Field label="Título do simulado"><input name="exam_title" required maxLength={180} autoFocus /></Field>
+        <div className="form-grid">
+          <Field label="Tipo de questão"><select name="question_kind" defaultValue="múltipla escolha">
+            <option>múltipla escolha</option><option>verdadeiro ou falso</option><option>discursiva</option>
+          </select></Field>
+          <Field label="Dificuldade"><select name="difficulty" defaultValue="média"><option>fácil</option><option>média</option><option>difícil</option></select></Field>
+          <Field label="Limite de tempo em minutos"><input name="exam_minutes" type="number" min={1} max={600} placeholder="Opcional" /></Field>
+        </div>
+      </>}
       <div className="form-grid">
         {materialId ? <div className="field"><span>Material</span><strong>{materials.find((item) => item.id === materialId)?.name ?? 'Material selecionado'}</strong></div> :
           <Field label="Material"><select name="material_id"><option value="">Todos os materiais do recorte</option>{materials.filter((item) => !subject || item.subject_id === subject).map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></Field>}
@@ -141,35 +156,39 @@ export function Generate({ kind, materialId, examId, onClose }: { kind: Generati
   </Modal>
 }
 
-const fieldLabels: Record<string, string> = { front: 'Frente', back: 'Verso', name: 'Título', body: 'Resumo', prompt: 'Enunciado', expected: 'Resposta esperada', explanation: 'Explicação' }
+const fieldLabels: Record<string, string> = { front: 'Frente', back: 'Verso', name: 'Título', body: 'Resumo', prompt: 'Enunciado', expected: 'Resposta esperada', explanation: 'Explicação', options: 'Alternativas, uma por linha' }
 
 function DraftEditor({ item, onClose }: { item: Draft; onClose: () => void }) {
   const form = useForm('/ai/drafts/' + item.id, 'PATCH', (data) => ({
     content: Object.fromEntries(Object.keys(item.content).map((key) => [key, asText(data.get(key))])),
     ...(data.get('status') === 'approved' ? { status: 'approved' } : {}),
   }), onClose)
-  return <Modal title="Revisar rascunho" onClose={onClose}><form className="stack" onSubmit={(event) => {
-    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
-    if (!submitter || submitter.value !== 'approved') { form.submit(event); return }
-    event.preventDefault()
-    const data = new FormData(event.currentTarget)
-    void form.run(() => api('/ai/drafts/' + item.id, 'PATCH', { content: Object.fromEntries(Object.keys(item.content).map((key) => [key, asText(data.get(key))])), status: 'approved' }), onClose)
-  }}>
+  return <Modal title="Revisar rascunho" onClose={onClose}><form className="stack" onSubmit={form.submit}>
     {Object.entries(item.content).map(([key, value]) => <Field label={fieldLabels[key] ?? key} key={key}><textarea name={key} required defaultValue={value} /></Field>)}
     {item.source && <SourceLink source={item.source} />}<FormError error={form.error} />
-    <div className="actions"><button className="btn" disabled={form.busy}>Salvar edição</button><button className="btn primary" value="approved" disabled={form.busy}>Aprovar e salvar</button></div>
+    <div className="actions"><button className="btn" disabled={form.busy}>Salvar edição</button><button className="btn primary" name="status" value="approved" disabled={form.busy}>Aprovar e salvar</button></div>
   </form></Modal>
 }
 
 function Drafts({ jobId }: { jobId: number }) {
+  const navigate = useNavigate()
   const drafts = useData<Draft[]>('/ai/drafts' + params({ job_id: jobId || undefined }), true, 2500)
   const jobs = useData<Job[]>('/jobs', true, 2500)
   const [selected, setSelected] = useState<Draft | null>(null)
   const action = useAction()
   const [generation, setGeneration] = useState<Generation | null>(null)
+  const exam = jobs.data?.find((job) => job.id === jobId && job.exam_title)
+  const pending = drafts.data?.filter((draft) => draft.status === 'pending').length ?? 0
   return <div className="sections">
     <Panel title="Rascunhos de IA" icon={Sparkles} actions={<div className="actions">{(Object.keys(generationNames) as Generation[]).map((kind) => <button className="btn small" key={kind} onClick={() => setGeneration(kind)}>{generationNames[kind]}</button>)}</div>}>
       <FormError error={action.error} />
+      {exam && <div className="study-launch">
+        <div><strong>{exam.exam_title}</strong><p className="muted">Confira as questões e suas fontes antes de montar o simulado.</p></div>
+        {exam.status === 'done' && pending > 0 && <button className="btn primary" disabled={action.busy}
+          onClick={() => action.run(() => api<{ exam_id: number }>('/ai/jobs/' + jobId + '/approve-exam', 'POST'),
+            (saved) => navigate('/simulados' + params({ simulado: saved.exam_id })))}>Aprovar {pending} e montar simulado</button>}
+        {exam.exam_id && pending === 0 && <ActionLink to={'/simulados' + params({ simulado: exam.exam_id })}>Abrir simulado</ActionLink>}
+      </div>}
       <DataView result={drafts}>{(items) => items.length ? <div className="stack">{items.map((item) => <article className="list-item" key={item.id}>
         <div><strong>{generationNames[item.kind]}</strong><small>{labelStatus[item.status] ?? item.status} · {timestamp(item.created)}</small>
           <details className="segment"><summary>Ler rascunho</summary>{Object.entries(item.content).map(([key, value]) => <div key={key}><strong>{fieldLabels[key] || key}</strong><Markdown body={value} /></div>)}</details>

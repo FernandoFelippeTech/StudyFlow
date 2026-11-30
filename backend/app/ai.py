@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from sqlalchemy import select, update
 
 from . import models as m
@@ -64,6 +64,10 @@ class GenerateInput(Consent):
     end_page: int | None = Field(default=None, ge=1)
     count: int = Field(default=5, ge=1, le=20)
     exam_id: int | None = Field(default=None, ge=1)
+    exam_title: str | None = Field(default=None, min_length=1, max_length=180)
+    exam_minutes: int | None = Field(default=None, ge=1, le=600)
+    question_kind: Literal["múltipla escolha", "verdadeiro ou falso", "discursiva"] = "discursiva"
+    difficulty: Literal["fácil", "média", "difícil"] = "média"
 
 
 class DraftInput(Input):
@@ -321,12 +325,21 @@ def consented_connection(session, body):
     return connection(session, body.provider)
 
 
+def import_generation(session, provider, subject_id, count):
+    body = GenerateInput(kind="cards", consent=True, provider=provider, subject_id=subject_id, count=count)
+    return {**body.model_dump(), "connection": consented_connection(session, body)}
+
+
 @router.post("/generate", status_code=201)
 def generate(body: GenerateInput, request: Request, session=Depends(db)):
     require_consent(body)
+    if body.exam_title and (body.kind != "questions" or body.exam_id):
+        raise HTTPException(422, "O título é válido apenas para gerar um novo simulado.")
     scope = filters(session, body.course_id, body.subject_id, body.topic_id)
     if body.material_id:
-        get(session, m.Material, body.material_id)
+        material = get(session, m.Material, body.material_id)
+        if body.exam_title and not scope["subject_id"] and material.subject_id is not None:
+            scope = filters(session, body.course_id, material.subject_id, body.topic_id)
     if body.start_page and body.end_page and body.start_page > body.end_page:
         raise HTTPException(422, "A última página deve ser igual ou maior que a primeira.")
     if body.exam_id:
@@ -356,29 +369,62 @@ def checked_content(kind, content, error_status):
     return {key: content[key].strip() for key in FIELDS[kind]}
 
 
+def question_from_draft(content, job, error_status):
+    fields = checked_content("questions", content, error_status)
+    kind = job.payload.get("question_kind", "discursiva")
+    options = []
+    if kind == "múltipla escolha":
+        raw = content.get("options")
+        if not isinstance(raw, str):
+            raise HTTPException(error_status, "Informe as alternativas, uma em cada linha.")
+        options = [line.strip() for line in raw.splitlines() if line.strip()]
+        if not 2 <= len(options) <= 6 or any(len(option) > 500 for option in options):
+            raise HTTPException(error_status, "Informe de duas a seis alternativas de até 500 caracteres.")
+    try:
+        return QuestionInput(**fields, kind=kind, options=options, difficulty=job.payload.get("difficulty", "média"))
+    except ValidationError as exc:
+        raise HTTPException(error_status, "As alternativas devem ser distintas e incluir a resposta esperada.") from exc
+
+
 def run_generation(session, job):
     values = job.payload
     selected = values["connection"]
     if values.get("consent") is not True or config(session)["provider"] != selected["provider"]:
         raise HTTPException(409, "A configuração de IA mudou. Autorize novamente a geração.")
-    # Check the text available when the user authorized the request.
     parts = {}
-    for source in values["sources"]:
+    if "material_digest" in values:
+        material = get(session, m.Material, values["material_id"])
+        if material.digest != values["material_digest"] or material.subject_id != values["subject_id"]:
+            raise HTTPException(409, "O material mudou. Autorize novamente a geração.")
+        if material.status not in {"extracted", "partial"}:
+            raise HTTPException(422, "O material não produziu trechos para gerar flashcards.")
+        parts = {part.id: part for part in generation_sources(session, values)}
+    for source in values.get("sources", []):
         part = get(session, m.Segment, source["id"])
         get(session, m.Material, part.material_id)
         if source_digest(part) != source["digest"]:
             raise HTTPException(409, "Os trechos mudaram. Autorize novamente a geração.")
         parts[part.id] = part
+    if not parts:
+        raise HTTPException(422, "Nenhum trecho foi encontrado para gerar o conteúdo.")
     kind = values["kind"]
     count = 1 if kind == "summary" else values["count"]
     fields = {key: {"type": "string"} for key in FIELDS[kind]}
+    question_kind = values.get("question_kind", "discursiva")
+    if kind == "questions" and question_kind == "múltipla escolha":
+        fields["options"] = array_schema({"type": "string"})
     schema = object_schema({"items": array_schema(object_schema({**fields, "source_id": {"type": "integer"}}))})
-    label = {"summary": "resumo", "cards": "cartões de estudo", "questions": "questões discursivas"}[kind]
-    prompt = json.dumps({"tarefa": label, "limite": count, "pedido": values["query"],
-                         "trechos": prompt_parts(parts.values())}, ensure_ascii=False)
+    label = {"summary": "resumo", "cards": "cartões de estudo", "questions": "questões de " + question_kind}[kind]
+    prompt_data = {"tarefa": label, "limite": count, "pedido": values["query"], "trechos": prompt_parts(parts.values())}
+    if kind == "questions":
+        prompt_data["dificuldade"] = values.get("difficulty", "média")
+    prompt = json.dumps(prompt_data, ensure_ascii=False)
     result, metrics = infer(session, selected, SYSTEM + (
         " Gere itens com base apenas nos trechos. Informe em source_id o trecho que sustenta cada item. "
         "Retorne itens vazios se faltarem evidências."
+        + (" Em múltipla escolha, crie quatro alternativas distintas com uma única correta e copie o texto "
+           "exato dela em expected. Em verdadeiro ou falso, expected deve ser Verdadeiro ou Falso."
+           if kind == "questions" else "")
     ), prompt, schema)
     items = result.get("items") if isinstance(result, dict) else None
     if not isinstance(items, list) or len(items) > count:
@@ -387,6 +433,14 @@ def run_generation(session, job):
         raise HTTPException(422, "Os trechos não foram suficientes para gerar rascunhos.")
     for item in items:
         content = checked_content(kind, item, 502)
+        if kind == "questions":
+            if question_kind == "múltipla escolha":
+                options = item.get("options")
+                if not isinstance(options, list) or any(not isinstance(option, str) or "\n" in option or "\r" in option
+                                                        for option in options):
+                    raise HTTPException(502, "O provedor retornou alternativas inválidas.")
+                content["options"] = "\n".join(options)
+            question_from_draft(content, job, 502)
         source_id = item.get("source_id")
         if type(source_id) is not int or source_id not in parts:
             raise HTTPException(502, "O provedor retornou uma referência fora dos trechos autorizados.")
@@ -410,20 +464,32 @@ def drafts(job_id: int | None = None, session=Depends(db)):
 @router.patch("/drafts/{draft_id}")
 def update_draft(draft_id: int, body: DraftInput, session=Depends(db)):
     draft = get(session, m.Draft, draft_id)
+    apply_draft(session, draft, body)
+    session.commit()
+    session.refresh(draft)
+    return draft_row(session, draft)
+
+
+def apply_draft(session, draft, body):
     if draft.status != "pending":
         raise HTTPException(409, "Este rascunho já foi revisado.")
-    content = checked_content(draft.kind, draft.content | (body.content or {}), 422)
+    job = get(session, m.Job, draft.job_id)
+    edited = draft.content | (body.content or {})
+    content = checked_content(draft.kind, edited, 422)
+    question = question_from_draft(edited, job, 422) if draft.kind == "questions" else None
+    if question and question.kind == "múltipla escolha":
+        content["options"] = "\n".join(question.options)
     status = body.status or "pending"
-    result = session.execute(update(m.Draft).where(m.Draft.id == draft_id, m.Draft.status == "pending")
+    result = session.execute(update(m.Draft).where(m.Draft.id == draft.id, m.Draft.status == "pending")
                              .values(content=content, status=status))
     if result.rowcount != 1:
         raise HTTPException(409, "Este rascunho já foi revisado.")
     if status == "approved":
         part = get(session, m.Segment, draft.source_id)
         material = get(session, m.Material, part.material_id)
-        job = get(session, m.Job, draft.job_id)
         topic_id = job.payload.get("topic_id")
-        subject_id = academic_context(session, material.subject_id, topic_id)
+        scope = job.payload.get("subject_id") if job.payload.get("exam_title") else material.subject_id
+        subject_id = academic_context(session, scope, topic_id)
         if draft.kind == "cards":
             add_card(session, CardInput(**content, source_id=part.id, subject_id=subject_id, topic_id=topic_id))
         elif draft.kind == "summary":
@@ -434,15 +500,28 @@ def update_draft(draft_id: int, body: DraftInput, session=Depends(db)):
             if exam_id:
                 get(session, m.Exam, exam_id)
             else:
-                exam = m.Exam(name="Questões do StudyFlow", subject_id=subject_id, topic_id=topic_id)
+                exam = m.Exam(name=job.payload.get("exam_title") or "Questões do StudyFlow", subject_id=subject_id,
+                              topic_id=topic_id, minutes=job.payload.get("exam_minutes"))
                 session.add(exam)
                 session.flush()
                 exam_id = exam.id
                 job.payload = {**job.payload, "exam_id": exam_id}
-            question = QuestionInput(**content, source_id=part.id)
-            session.add(m.Question(exam_id=exam_id, **question.model_dump()))
+            session.add(m.Question(exam_id=exam_id, **question.model_dump(exclude={"source_id"}), source_id=part.id))
+
+
+@router.post("/jobs/{job_id}/approve-exam")
+def approve_exam(job_id: int, session=Depends(db)):
+    job = get(session, m.Job, job_id)
+    if job.kind != "ai_generate" or job.status != "done" or not job.payload.get("exam_title"):
+        raise HTTPException(409, "A geração deste simulado ainda não está disponível para aprovação.")
+    drafts = list(session.scalars(select(m.Draft).where(m.Draft.job_id == job_id, m.Draft.status == "pending")
+                                 .order_by(m.Draft.id)))
+    for draft in drafts:
+        apply_draft(session, draft, DraftInput(status="approved"))
+    if not job.payload.get("exam_id"):
+        raise HTTPException(409, "Nenhuma questão disponível para montar o simulado.")
     session.commit()
-    return draft_row(session, draft)
+    return {"exam_id": job.payload["exam_id"], "approved": len(drafts)}
 
 
 @router.get("/conversations")

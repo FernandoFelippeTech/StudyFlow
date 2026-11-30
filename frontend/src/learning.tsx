@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { BrainCircuit, CircleHelp, Download, Layers3, Plus, Upload } from 'lucide-react'
+import { BrainCircuit, Check, CircleHelp, Download, Layers3, Plus, RotateCw, Upload, X } from 'lucide-react'
 import { api, params, useData, type Card, type Subject, type Topic } from './api'
 import { asId, asText, shortDate, tags, timestamp } from './format'
 import { DataView, Empty, Field, FormError, Modal, PageTitle, Panel, SubjectFields, Submit, useAction, useForm } from './ui'
@@ -92,14 +92,16 @@ const initialFilters: CardFilters = { subject_id: null, topic_id: null, difficul
 export function Cards() {
   const [query, setQuery] = useSearchParams()
   const [state, setState] = useState('active')
-  const [filters, setFilters] = useState(initialFilters)
+  const [filters, setFilters] = useState(() => ({ ...initialFilters, subject_id: asId(query.get('disciplina')) }))
   const [editor, setEditor] = useState<Card | true | null>(null)
   const [history, setHistory] = useState<Card | null>(null)
   const [generate, setGenerate] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [deck, setDeck] = useState<Card[]>()
   const action = useAction()
   const result = useData<Card[]>('/cards' + params({ state, ...filters }))
   const subjects = useData<Subject[]>('/subjects').data ?? []
+  const subjectName = subjects.find((item) => item.id === filters.subject_id)?.name ?? 'Flashcards'
   const activeEditor = editor || (query.get('acao') === 'criar' && true)
   return <>
     <PageTitle title="Flashcards" description="Crie cartões de estudo e organize a prática de recuperação.">
@@ -115,24 +117,33 @@ export function Cards() {
         <FormError error={action.error} />
         <DataView result={result}>{(items) => {
           const highlighted = Number(query.get('item'))
-          return items.length ? <div className="grid-two">{items.map((item) => <article className={'panel panel-soft stack' + (item.id === highlighted ? ' highlighted' : '')} key={item.id}>
+          return items.length ? <>
+            {state === 'active' && <div className="study-launch">
+              <div><strong>{subjectName}</strong><p className="muted">{items.length} {items.length === 1 ? 'cartão disponível' : 'cartões disponíveis'} para praticar.</p></div>
+              <div className="actions">
+                <button className="btn primary" onClick={() => setDeck(items)}>Praticar cartões</button>
+              </div>
+            </div>}
+            <div className="grid-two">{items.map((item) => <article className={'panel panel-soft stack' + (item.id === highlighted ? ' highlighted' : '')} key={item.id}>
             <div><Markdown body={item.front} /><small>{[item.kind, item.difficulty, subjects.find((entry) => entry.id === item.subject_id)?.name, ...item.tags].filter(Boolean).join(' · ')}</small></div>
             <details className="segment" open={item.id === highlighted || undefined}><summary>Mostrar verso</summary><Markdown body={item.back} /></details>
             {item.source_id && <SavedSource id={item.source_id} />}
             <div className="actions">
+              {state === 'active' && <button className="btn small" onClick={() => setDeck([item])}>Praticar</button>}
               {state !== 'trash' && <><button className="btn small" onClick={() => setEditor(item)}>Editar</button><button className="btn small" onClick={() => setHistory(item)}>Histórico</button></>}
               {state === 'active' ? <button className="btn small" disabled={action.busy} onClick={() => action.run(() => api('/cards/' + item.id, 'PATCH', { archived: true }))}>Arquivar</button> :
                 <button className="btn small" disabled={action.busy} onClick={() => action.run(() => api('/cards/' + item.id, 'PATCH', { archived: false, deleted: false }))}>Restaurar</button>}
               {state !== 'trash' && <button className="btn small danger" disabled={action.busy} onClick={() => action.run(() => api('/cards/' + item.id, 'DELETE'))}>Mover para lixeira</button>}
             </div>
-          </article>)}</div> : <Empty title="Nenhum flashcard" text="Crie um flashcard ou ajuste os filtros." icon={Layers3} />
+          </article>)}</div></> : <Empty title="Nenhum flashcard" text="Crie um flashcard ou ajuste os filtros." icon={Layers3} />
         }}</DataView>
       </div>
     </Panel>
     {activeEditor && <CardEditor item={activeEditor === true ? undefined : activeEditor} onClose={() => { setEditor(null); if (query.has('acao')) setQuery({}) }} />}
     {importing && <CardImport onClose={() => setImporting(false)} />}
     {history && <CardHistory item={history} onClose={() => setHistory(null)} />}
-    {generate && <Generate kind="cards" onClose={() => setGenerate(false)} />}
+    {generate && <Generate kind="cards" initialSubject={filters.subject_id} onClose={() => setGenerate(false)} />}
+    {deck && <StudyDeck cards={deck} title={subjectName} onClose={() => setDeck(undefined)} />}
   </>
 }
 
@@ -146,16 +157,106 @@ function Forecast({ value }: { value: string }) {
   return <small>{shortDate(value)}</small>
 }
 
+function StudyDeck({ cards, title, onClose }: {
+  cards: Card[]; title: string; onClose: () => void
+}) {
+  const [index, setIndex] = useState(0)
+  const [deck] = useState(cards)
+  const [closing, setClosing] = useState(false)
+  const current = deck[index]
+  useEffect(() => {
+    if (!closing) return
+    const timeout = window.setTimeout(onClose, motionReduced() ? 0 : 180)
+    return () => window.clearTimeout(timeout)
+  }, [closing, onClose])
+  return <Modal title={'Estudar · ' + title} onClose={() => setClosing(true)}
+    className={'study-modal' + (closing ? ' study-closing' : '')}>
+    <div className="study-layout">
+      <div className="stack study-deck">
+        {current ? <>
+          <div className="study-progress"><span>Cartão {index + 1} de {deck.length}</span><progress aria-label="Progresso dos cartões" value={index} max={deck.length} /></div>
+          <ReviewCard key={current.id} item={current} scheduled={Date.parse(current.due) <= Date.now()}
+            onGrade={() => setIndex((previous) => previous + 1)} />
+        </> : <Empty title="Cartões concluídos" text={deck.length + ' avaliações registradas.'} icon={BrainCircuit} />}
+      </div>
+    </div>
+  </Modal>
+}
+
+const motionReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 function ReviewCard({ item, scheduled, onGrade }: { item: Card; scheduled: boolean; onGrade: () => void }) {
   const [flipped, setFlipped] = useState(false)
+  const [grade, setGrade] = useState<number>()
+  const [slide, setSlide] = useState(0)
+  const pointer = useRef<{ x: number; y: number; id: number } | null>(null)
+  const submitting = useRef(false)
+  const mounted = useRef(false)
   const forecast = useData<Record<string, string>>('/cards/' + item.id + '/forecast', scheduled && flipped)
   const action = useAction()
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  function rate(index: number) {
+    if (!flipped || submitting.current || grade !== undefined) return
+    submitting.current = true
+    void action.run(() => api('/cards/' + item.id + '/reviews', 'POST', { rating: index + 1, scheduled }),
+      async () => {
+        if (!mounted.current) return
+        setGrade(index)
+        await new Promise((resolve) => window.setTimeout(resolve, motionReduced() ? 80 : 460))
+        if (mounted.current) onGrade()
+      }).finally(() => { submitting.current = false })
+  }
+  function beginSwipe(event: PointerEvent<HTMLDivElement>) {
+    if (!flipped || submitting.current || grade !== undefined || !event.isPrimary || event.button !== 0
+      || (event.target instanceof Element && event.target.closest('a, button'))) return
+    pointer.current = { x: event.clientX, y: event.clientY, id: event.pointerId }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+  function drag(event: PointerEvent<HTMLDivElement>) {
+    const origin = pointer.current
+    if (origin?.id === event.pointerId) setSlide(Math.max(-105, Math.min(105, event.clientX - origin.x)))
+  }
+  function resetSwipe() {
+    pointer.current = null
+    setSlide(0)
+  }
+  function release(event: PointerEvent<HTMLDivElement>) {
+    const origin = pointer.current
+    if (origin?.id !== event.pointerId) return
+    const distance = event.clientX - origin.x
+    resetSwipe()
+    if (Math.abs(distance) >= 65 && Math.abs(distance) > 1.25 * Math.abs(event.clientY - origin.y)) rate(distance < 0 ? 0 : 2)
+  }
   return <div className="stack">
-    <div className="review-face"><span className="badge">Frente</span><Markdown body={item.front} /></div>
+    <div className={'study-card-stage' + (grade === undefined ? '' : grade === 0 ? ' grade-out-left' : ' grade-out-right')}
+      onPointerDown={beginSwipe} onPointerMove={drag} onPointerUp={release} onPointerCancel={resetSwipe} onLostPointerCapture={resetSwipe}>
+      <div className={'study-card-move' + (slide ? ' is-dragging' : '')}
+        style={slide ? { transform: 'translateX(' + slide + 'px) rotate(' + slide / 26 + 'deg)' } : undefined}>
+        <div className={'study-card-rotation' + (flipped ? ' flipped' : '')}>
+          <div className="study-face face-front" inert={flipped}>
+            <Layers3 size={26} aria-hidden="true" /><span className="badge">Frente</span>
+            <div className="study-face-content"><Markdown body={item.front} /></div>
+          </div>
+          <div className="study-face face-back" inert={!flipped}>
+            <RotateCw size={26} aria-hidden="true" /><span className="badge">Verso</span>
+            <div className="study-face-content"><Markdown body={item.back} /></div>
+            {flipped && item.source_id && <SavedSource id={item.source_id} />}
+          </div>
+        </div>
+      </div>
+      {grade !== undefined && <div className={'grade-feedback grade-' + grade} role="status">
+        {grade === 0 ? <X size={22} /> : <Check size={22} />}{ratings[grade]}
+      </div>}
+    </div>
     {flipped ? <>
-      <div className="review-face"><span className="badge">Verso</span><Markdown body={item.back} />{item.source_id && <SavedSource id={item.source_id} />}</div>
-      <div className="grid-four">{ratings.map((label, index) => <button key={label} className={'btn grade grade-' + index} disabled={action.busy} onClick={() => action.run(() =>
-        api('/cards/' + item.id + '/reviews', 'POST', { rating: index + 1, scheduled }), onGrade)}>{label}{forecast.data?.[index + 1] && <Forecast value={forecast.data[index + 1]} />}</button>)}</div>
+      <p className="muted">Como foi lembrar a resposta? {scheduled ? 'Sua avaliação ajusta a próxima revisão.' : 'Esta prática mantém a data já programada.'}</p>
+      <div className="grid-four">{ratings.map((label, index) => <button key={label} className={'btn grade grade-' + index}
+        disabled={action.busy || grade !== undefined} onClick={() => rate(index)}>{label}{forecast.data?.[index + 1] && <Forecast value={forecast.data[index + 1]} />}</button>)}</div>
+      <small className="muted">Na resposta, deslize para a esquerda para marcar Errei ou para a direita para marcar Bom.</small>
     </> : <div className="actions"><button className="btn primary" onClick={() => setFlipped(true)}>Mostrar resposta</button></div>}
     <FormError error={action.error} />
   </div>
