@@ -1,0 +1,2 @@
+# Arquitetura
+O FastAPI serve o frontend compilado e a API na mesma origem de loopback. O Vite fornece um proxy local em desenvolvimento. SQLite mantém dados relacionais com chaves estrangeiras, WAL e migrações Alembic. O armazenamento preserva originais por hash e isola exportações e backups. Processadores isolam formatos, serviços concentram regras de aprendizado e provedores encapsulam comunicação externa.

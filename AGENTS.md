@@ -1,0 +1,2 @@
+# StudyFlow
+Desenvolva na pasta local e use português brasileiro na interface. Mantenha migrações imutáveis e testes isolados. Dados pessoais ficam em storage e chaves no cofre do sistema operacional. Execute lint, testes e build antes de registrar resultados em docs/PROJECT_STATUS.md. Nunca envie dados a provedores sem consentimento explícito. Não publique nem envie o repositório sem autorização.

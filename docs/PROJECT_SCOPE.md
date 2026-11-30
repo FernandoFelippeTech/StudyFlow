@@ -1,0 +1,2 @@
+# Escopo
+Aplicação pessoal em português para organizar materiais, transformar conteúdo em atividades, revisar com FSRS, acompanhar erros e planejar estudos. Integrações externas dependem de consentimento e credenciais. Mapas mentais, publicação, autenticação multiusuário e empacotamento ficam para versões futuras.
