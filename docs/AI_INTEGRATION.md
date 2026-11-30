@@ -18,7 +18,7 @@ As opções são Gemini 3.5 Flash-Lite e Gemini 3.8 Flash. São modelos de texto
 
 ## Entrar com ChatGPT
 
-O fluxo oficial de uso do plano do ChatGPT admite aplicativos pessoais executados localmente. A OpenAI decide a elegibilidade do plano e do espaço de trabalho. O uso deste aplicativo consome os limites compartilhados do plano. Se créditos estiverem habilitados para o aplicativo na conta ChatGPT, a OpenAI pode consumi-los. Para ficar apenas na franquia já incluída, desabilite a opção de usar créditos para o StudyFlow em [ChatGPT → Uso](https://chatgpt.com/settings/usage).
+O fluxo oficial de uso do plano do ChatGPT admite aplicativos pessoais executados localmente. A OpenAI decide a elegibilidade do plano e do espaço de trabalho, inclusive em contas Plus. A categoria de projeto pessoal local permite manter o código em repositório privado para uso próprio. A distribuição remota ou comercial exige verificar o acesso aplicável. O uso deste aplicativo consome os limites compartilhados do plano. Se créditos estiverem habilitados para o aplicativo na conta ChatGPT, a OpenAI pode consumi-los. Para ficar apenas na franquia já incluída, desabilite a opção de usar créditos para o StudyFlow em [ChatGPT → Uso](https://chatgpt.com/settings/usage).
 
 1. Em **Configurações → IA**, escolha **Continuar com ChatGPT** e confirme a conexão.
 2. No navegador, entre na conta e conceda ao StudyFlow permissão para usar o plano.

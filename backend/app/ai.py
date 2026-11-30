@@ -18,7 +18,7 @@ from .learning import CardInput, academic_context, add_card
 router = APIRouter(prefix="/ai")
 Provider = Literal["gemini", "openai"]
 Generation = Literal["cards", "summary", "questions"]
-PROMPT_VERSION = "studyflow-1"
+PROMPT_VERSION = "studyflow-2"
 DEFAULT_MODEL = p.GEMINI_MODELS[0]
 DEFAULTS = {"provider": "gemini", "gemini_model": DEFAULT_MODEL, "gemini_free_tier": False}
 FIELDS = {
@@ -53,6 +53,7 @@ class TestInput(Consent):
 
 
 class GenerateInput(Consent):
+    provider: Provider
     kind: Generation
     query: str = Field(default="", max_length=3000)
     material_id: int | None = Field(default=None, ge=1)
@@ -73,12 +74,14 @@ class DraftInput(Input):
 class ConversationInput(Input):
     name: str = Field(default="Nova conversa", min_length=1, max_length=180)
     mode: Literal["materiais", "geral"]
+    pedagogy: Literal["professor", "revisor", "examinador", "prático", "feynman"] = "professor"
     course_id: int | None = Field(default=None, ge=1)
     subject_id: int | None = Field(default=None, ge=1)
     topic_id: int | None = Field(default=None, ge=1)
 
 
 class MessageInput(Consent):
+    provider: Provider
     body: str = Field(min_length=1, max_length=4000)
 
 
@@ -312,6 +315,12 @@ def generation_sources(session, values):
     return search_parts(session, values["query"], limit=12, **scope)
 
 
+def consented_connection(session, body):
+    if config(session)["provider"] != body.provider:
+        raise HTTPException(409, "O provedor ativo mudou. Revise e autorize novamente o envio.")
+    return connection(session, body.provider)
+
+
 @router.post("/generate", status_code=201)
 def generate(body: GenerateInput, request: Request, session=Depends(db)):
     require_consent(body)
@@ -327,7 +336,7 @@ def generate(body: GenerateInput, request: Request, session=Depends(db)):
     if not parts:
         raise HTTPException(422, "Nenhum trecho foi encontrado para o recorte selecionado.")
     job = m.Job(kind="ai_generate", material_id=body.material_id, payload={
-        **values, "connection": connection(session),
+        **values, "connection": consented_connection(session, body),
         "sources": [{"id": part.id, "digest": source_digest(part)} for part in parts],
     })
     session.add(job)
@@ -445,7 +454,7 @@ def conversations(session=Depends(db)):
 @router.post("/conversations", status_code=201)
 def create_conversation(body: ConversationInput, session=Depends(db)):
     scope = filters(session, body.course_id, body.subject_id, body.topic_id)
-    item = m.Conversation(name=body.name, mode=body.mode, **scope)
+    item = m.Conversation(name=body.name, mode=body.mode, pedagogy=body.pedagogy, **scope)
     session.add(item)
     session.commit()
     return row(item)
@@ -458,11 +467,20 @@ def messages(conversation_id: int, session=Depends(db)):
     return [row(item) for item in session.scalars(query)]
 
 
+PEDAGOGY = {
+    "professor": " Ensine progressivamente e use exemplos quando sustentados pelo contexto.",
+    "revisor": " Recapitule os conceitos essenciais de forma concisa.",
+    "examinador": " Faça uma pergunta por vez, aguarde a resposta e então corrija. Evite revelar a solução antecipadamente.",
+    "prático": " Proponha um exercício de aplicação e aguarde a tentativa antes de apresentar a resolução.",
+    "feynman": " Peça uma explicação nas palavras do estudante. Diante de uma resposta, identifique lacunas e equívocos.",
+}
+
+
 @router.post("/conversations/{conversation_id}/messages")
 def tutor(conversation_id: int, body: MessageInput, session=Depends(db)):
     require_consent(body)
     conversation = get(session, m.Conversation, conversation_id)
-    selected = connection(session)
+    selected = consented_connection(session, body)
     grounded = conversation.mode == "materiais"
     scope = filters(session, conversation.course_id, conversation.subject_id, conversation.topic_id)
     parts = {
@@ -482,7 +500,7 @@ def tutor(conversation_id: int, body: MessageInput, session=Depends(db)):
             if grounded else " Responda com conhecimento geral e deixe source_ids vazio."
         )
         try:
-            result, metrics = infer(session, selected, SYSTEM + instructions, prompt, schema)
+            result, metrics = infer(session, selected, SYSTEM + instructions + PEDAGOGY[conversation.pedagogy], prompt, schema)
             if not isinstance(result, dict):
                 raise HTTPException(502, "O provedor retornou uma resposta inválida.")
             answer, ids = result.get("body"), result.get("source_ids")

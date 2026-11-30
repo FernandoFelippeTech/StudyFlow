@@ -69,7 +69,7 @@ def test_approval_only_creates_study_content_after_review(ai_client, monkeypatch
     ))
     settings = {"gemini_key": "teste", "gemini_free_tier": True}
     assert client.put("/ai/settings", json=settings).status_code == 200
-    result = client.post("/ai/generate", json={"kind": "summary", "material_id": 1, "consent": True})
+    result = client.post("/ai/generate", json={"kind": "summary", "material_id": 1, "provider": "gemini", "consent": True})
     assert result.status_code == 201, result.text
     with sessions.begin() as session:
         ai.run_generation(session, session.get(models.Job, result.json()["id"]))
@@ -88,7 +88,7 @@ def test_new_gemini_key_cancels_previous_consent(ai_client, monkeypatch):
     client, sessions = ai_client
     monkeypatch.setattr(providers, "gemini_infer", lambda *args: pytest.fail("Chave alterada após autorização"))
     assert client.put("/ai/settings", json={"gemini_key": "antes", "gemini_free_tier": True}).is_success
-    queued = client.post("/ai/generate", json={"kind": "cards", "material_id": 1, "consent": True})
+    queued = client.post("/ai/generate", json={"kind": "cards", "material_id": 1, "provider": "gemini", "consent": True})
     assert queued.is_success
     assert client.put("/ai/settings", json={"gemini_key": "depois", "gemini_free_tier": True}).is_success
     with sessions() as session, pytest.raises(HTTPException, match="mudou"):
@@ -101,7 +101,7 @@ def test_generation_rejects_changed_source_text(ai_client, monkeypatch):
     client, sessions = ai_client
     monkeypatch.setattr(ai, "infer", lambda *args: pytest.fail("Trecho alterado após autorização"))
     assert client.put("/ai/settings", json={"gemini_key": "teste", "gemini_free_tier": True}).is_success
-    queued = client.post("/ai/generate", json={"kind": "summary", "material_id": 1, "consent": True})
+    queued = client.post("/ai/generate", json={"kind": "summary", "material_id": 1, "provider": "gemini", "consent": True})
     assert queued.is_success
     with sessions.begin() as session:
         session.get(models.Segment, 1).text = "Novo conteúdo que não foi autorizado."
@@ -184,13 +184,23 @@ def test_tutor_persists_messages_and_resolves_real_citations(ai_client, monkeypa
 
     monkeypatch.setattr(ai, "infer", infer)
     assert client.put("/ai/settings", json={"gemini_key": "teste", "gemini_free_tier": True}).is_success
-    new = client.post("/ai/conversations", json={"name": "Astronomia", "mode": "materiais"})
+    new = client.post("/ai/conversations", json={"name": "Astronomia", "mode": "materiais", "pedagogy": "feynman"})
+    assert new.json()["pedagogy"] == "feynman"
     location = f"/ai/conversations/{new.json()['id']}/messages"
-    assert client.post(location, json={"body": "Terra?"}).status_code == 403
-    response = client.post(location, json={"body": "O que é a Terra?", "consent": True})
+    assert client.post(location, json={"body": "Terra?", "provider": "gemini"}).status_code == 403
+    response = client.post(location, json={"body": "O que é a Terra?", "provider": "gemini", "consent": True})
     assert response.status_code == 200, response.text
     messages = response.json()
     assert [item["role"] for item in messages] == ["user", "assistant"]
     assert messages[1]["sources"][0]["material"] == "Aula"
     assert client.get(location).json() == messages
     assert prompts[0]["trechos"] == [{"id": 1, "text": "A Terra é um planeta."}]
+
+def test_consent_cannot_route_to_a_different_active_provider(ai_client):
+    client, _ = ai_client
+    client.put("/ai/settings", json={"provider": "gemini", "gemini_key": "mock-key", "gemini_free_tier": True})
+    response = client.post("/ai/generate", json={
+        "kind": "summary", "material_id": 1, "provider": "openai", "consent": True,
+    })
+    assert response.status_code == 409
+    assert "provedor ativo mudou" in response.json()["detail"]

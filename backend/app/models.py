@@ -155,6 +155,7 @@ class Usage(Record, Base):
 class Conversation(Named, Base):
     __tablename__ = "conversations"
     mode = mapped_column(String, nullable=False)
+    pedagogy = mapped_column(String, nullable=False, default="professor", server_default="professor")
     course_id = mapped_column(ForeignKey("courses.id"))
     subject_id = mapped_column(ForeignKey("subjects.id"))
     topic_id = mapped_column(ForeignKey("topics.id"))
