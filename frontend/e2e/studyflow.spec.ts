@@ -194,6 +194,87 @@ test('move o Pomodoro, contabiliza foco em outra aba e pratica cartões separada
   await expect(dock.getByRole('timer', { name: 'Tempo restante de intervalo' })).toBeVisible()
 })
 
+test('avisa uma vez ao fim do foco e do intervalo com o Pomodoro em segundo plano', async ({ page, request, context }) => {
+  await page.addInitScript(() => {
+    class TestNotification extends EventTarget {
+      static permission = 'default'
+      static async requestPermission() {
+        return (this.permission = 'granted')
+      }
+      constructor(title: string, options?: NotificationOptions) {
+        super()
+        const item = document.createElement('li')
+        item.textContent = [title, options?.body].join(' ')
+        document.querySelector('#notificacoes-de-teste')?.append(item)
+      }
+    }
+    Object.defineProperty(window, 'Notification', { value: TestNotification })
+    const start = OscillatorNode.prototype.start
+    OscillatorNode.prototype.start = function (when) {
+      start.call(this, when)
+      const root = document.documentElement
+      root.dataset.pomodoroToques = String(Number(root.dataset.pomodoroToques ?? 0) + 1)
+    }
+  })
+  await page.clock.install()
+  const session = await request.post('/api/sessions', { data: { target: 60 } })
+  expect(session.status()).toBe(201)
+  await page.goto('/produtividade')
+  await page.evaluate(() => {
+    const notifications = document.createElement('ul')
+    notifications.id = 'notificacoes-de-teste'
+    document.body.append(notifications)
+  })
+  await page.getByRole('button', { name: 'Ativar notificações do Pomodoro' }).click()
+  await expect(page.getByRole('timer', { name: 'Tempo restante de foco' })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Início' }).click()
+  await page.getByRole('button', { name: 'Minimizar cronômetro' }).click()
+  const idle = await context.newPage()
+  await idle.goto('/produtividade')
+  await expect(idle.getByRole('timer', { name: 'Tempo restante de foco' })).toBeVisible()
+  const other = await context.newPage()
+  await other.goto('data:text/html,<title>Material externo</title>')
+  await other.bringToFront()
+  await page.evaluate(() => {
+    // O Chromium headless mantém as duas páginas visíveis para o JavaScript.
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const notifications = page.locator('#notificacoes-de-teste li')
+  await expect(notifications).toHaveCount(0)
+  // Uma aba sem áudio habilitado e sem permissão para notificar não pode consumir o aviso.
+  await idle.evaluate(() => {
+    const now = Date.now.bind(Date)
+    Date.now = () => now() + 60_001
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(idle.getByRole('timer', { name: 'Tempo restante de foco' })).toHaveText('00:00')
+  await idle.evaluate(() => navigator.locks.request('studyflow.pomodoro.focus.last-alarm', () => {}))
+  await page.clock.fastForward(60_001)
+  await expect(notifications.filter({ hasText: /foco.*pausa/i })).toHaveCount(1)
+  await expect(page.locator('html')).toHaveAttribute('data-pomodoro-toques', '1')
+  await idle.close()
+
+  await page.bringToFront()
+  await page.getByRole('button', { name: 'Mostrar Pomodoro' }).click()
+  await page.getByRole('button', { name: 'Concluir foco' }).click()
+  await expect(page.getByRole('timer', { name: 'Tempo restante de intervalo' })).toBeVisible()
+  await page.getByRole('link', { name: 'Abrir painel de produtividade' }).click()
+  await expect(page.getByRole('timer', { name: 'Tempo restante de intervalo' })).toBeVisible()
+  await other.bringToFront()
+  await page.clock.fastForward(300_001)
+  await expect(notifications.filter({ hasText: /intervalo.*foco/i })).toHaveCount(1)
+  await expect(notifications).toHaveCount(2)
+  await expect(page.locator('html')).toHaveAttribute('data-pomodoro-toques', '2')
+  await page.bringToFront()
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(page.getByRole('button', { name: 'Iniciar estudos' })).toBeVisible()
+  await expect(notifications).toHaveCount(2)
+})
+
 test('solicita simulado por IA e monta a avaliação após revisar a geração', async ({ page, request }) => {
   const exam = await (await request.post('/api/exams', { data: {
     name: 'Avaliação de interface', questions: [{ prompt: 'Qual molécula foi citada?', expected: 'ATP', kind: 'múltipla escolha', options: ['ATP', 'DNA'] }],

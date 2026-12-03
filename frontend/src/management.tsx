@@ -5,7 +5,7 @@ import { api, useData, type Material, type Settings, type StudyEvent, type Study
 import { localDay, readableMinutes, shortDate, timestamp, asId, asText } from './format'
 import { ActionLink, DataView, Empty, Field, FormError, Modal, PageTitle, Panel, SubjectFields, Submit, useAction, useForm, labelStatus } from './ui'
 import { AiPreferences } from './tutor'
-import { FocusBreak, FocusControls, timerLabel } from './focus'
+import { FocusBreak, FocusControls, FocusNotificationOption, timerLabel, useFocusBreak } from './focus'
 import { StudySetup } from './study-setup'
 
 const Chart = lazy(() => import('./chart'))
@@ -199,9 +199,10 @@ export function Productivity() {
   const stats = useData<Stats>('/stats')
   const subjects = useData<Subject[]>('/subjects').data ?? []
   const [subject, setSubject] = useState<number | null>(null)
-  const [breakStarted, setBreakStarted] = useState<number>()
+  const { breakStarted, setBreakStarted } = useFocusBreak()
   const active = sessions.data?.find((item) => ['running', 'paused'].includes(item.status))
-  const form = useForm('/sessions', 'POST', (data) => ({ subject_id: asId(data.get('subject_id')), target: Number(data.get('minutes')) * 60 }))
+  const form = useForm('/sessions', 'POST', (data) => ({ subject_id: asId(data.get('subject_id')), target: Number(data.get('minutes')) * 60 }),
+    () => setBreakStarted(undefined))
   return <>
     <PageTitle title="Produtividade" description="Registre sessões de foco e acompanhe suas metas de estudo." />
     <div className="dashboard-columns">
@@ -209,13 +210,14 @@ export function Productivity() {
         <DataView result={sessions}>{() => <div className="stack">
           {active ? <FocusControls large active={active} onFinish={() => setBreakStarted(Date.now())} /> : <>
             {breakStarted !== undefined && <FocusBreak large minutes={settings.data?.break_minutes ?? 5} started={breakStarted} onClose={() => setBreakStarted(undefined)} />}
-            <form className="stack" onSubmit={(event) => { setBreakStarted(undefined); form.submit(event) }}>
+            <form className="stack" onSubmit={form.submit}>
               <div className="form-grid"><SubjectFields subjects={subjects} subject={subject} onChange={setSubject} />
                 <Field label="Minutos para focar"><input key={settings.data?.focus_minutes} name="minutes" type="number" required min={1} max={240} defaultValue={settings.data?.focus_minutes ?? 25} /></Field>
               </div>
               <FormError error={form.error} /><div className="actions"><Submit busy={form.busy}>Iniciar estudos</Submit>{breakStarted === undefined && <button type="button" className="btn" onClick={() => setBreakStarted(Date.now())}>Iniciar intervalo</button>}</div>
             </form>
           </>}
+          <FocusNotificationOption />
         </div>}</DataView>
       </Panel>
       <Panel title="Tempo de estudo" icon={Target}><DataView result={stats}>{(items) => <div className="stack">

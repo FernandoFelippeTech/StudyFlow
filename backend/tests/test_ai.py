@@ -3,6 +3,7 @@ import hashlib
 import json
 import time
 from contextlib import contextmanager
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -46,6 +47,15 @@ def ai_client(tmp_path, monkeypatch):
     with TestClient(app) as client:
         yield client, sessions
     engine.dispose()
+
+
+def test_vault_rejects_a_non_text_credential(monkeypatch):
+    from app import providers
+
+    monkeypatch.setattr(providers, "vault", lambda: SimpleNamespace(get_password=lambda *_: {}))
+    with pytest.raises(HTTPException) as error:
+        providers.vault_read("serviço de teste", "gemini")
+    assert error.value.status_code == 503
 
 
 def test_gemini_requires_explicit_free_tier_and_request_consent(ai_client, monkeypatch):

@@ -37,11 +37,14 @@ def vault():
     return keyring.get_keyring()
 
 
-def vault_read(service, name):
+def vault_read(service, name) -> str | None:
     try:
-        return vault().get_password(service, name)
+        value = vault().get_password(service, name)
     except Exception:
         raise HTTPException(503, "O cofre do sistema está indisponível.") from None
+    if value is None or isinstance(value, str):
+        return value
+    raise HTTPException(503, "O cofre do sistema retornou uma credencial em formato inválido.")
 
 
 def vault_write(service, name, value):

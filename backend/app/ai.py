@@ -495,7 +495,7 @@ def apply_draft(session, draft, body):
         elif draft.kind == "summary":
             session.add(m.Note(**content, kind="resumo", subject_id=subject_id, topic_id=topic_id,
                                material_id=material.id, source_id=part.id))
-        else:
+        elif question is not None:
             exam_id = job.payload.get("exam_id")
             if exam_id:
                 get(session, m.Exam, exam_id)

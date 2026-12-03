@@ -1,10 +1,148 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { GripHorizontal, Minus, Timer } from 'lucide-react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { api, useData, type Settings, type StudySession, type Subject } from './api'
 import { sessionElapsed } from './format'
 import { FormError, useAction } from './ui'
+
+const alarmMessages = {
+  focus: { title: 'Tempo de foco concluído', body: 'Conclua o foco e faça uma pausa.' },
+  break: { title: 'Intervalo concluído', body: 'Quando estiver pronto, volte ao foco.' },
+}
+
+const BreakContext = createContext<{
+  breakStarted: number | undefined
+  setBreakStarted: (started: number | undefined) => void
+} | null>(null)
+
+export function useFocusBreak() {
+  const context = useContext(BreakContext)
+  if (!context) throw new Error('O intervalo precisa estar dentro do Pomodoro.')
+  return context
+}
+
+function playAlarm(audio: AudioContext | undefined, isFocus: boolean) {
+  if (audio?.state !== 'running') return false
+  const tone = audio.createOscillator()
+  const volume = audio.createGain()
+  const start = audio.currentTime
+  tone.frequency.setValueAtTime(isFocus ? 660 : 520, start)
+  tone.frequency.setValueAtTime(isFocus ? 520 : 660, start + 0.24)
+  volume.gain.setValueAtTime(0, start)
+  volume.gain.linearRampToValueAtTime(0.2, start + 0.03)
+  volume.gain.linearRampToValueAtTime(0, start + 0.2)
+  volume.gain.linearRampToValueAtTime(0.2, start + 0.28)
+  volume.gain.linearRampToValueAtTime(0, start + 0.48)
+  tone.connect(volume).connect(audio.destination)
+  tone.start(start)
+  tone.stop(start + 0.5)
+  tone.onended = () => {
+    tone.disconnect()
+    volume.disconnect()
+  }
+  return true
+}
+
+export function FocusProvider({ children }: { children: ReactNode }) {
+  const [breakStarted, setBreakStarted] = useState<number>()
+  const sessions = useData<StudySession[]>('/sessions', true, 15000)
+  const active = sessions.data?.find((item) => item.status === 'running' || item.status === 'paused')
+  const settings = useData<Settings>('/settings')
+  const audio = useRef<AudioContext>(undefined)
+  const lastAlarm = useRef<Partial<Record<keyof typeof alarmMessages, string>>>({})
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    function enableAudio() {
+      if (!window.AudioContext) return
+      try {
+        audio.current ??= new AudioContext()
+        if (audio.current.state !== 'running') void audio.current.resume().catch(() => {})
+      } catch { /* As notificações continuam disponíveis sem áudio. */ }
+    }
+    window.addEventListener('click', enableAudio, true)
+    return () => {
+      window.removeEventListener('click', enableAudio, true)
+      if (audio.current) void audio.current.close().catch(() => {})
+      audio.current = undefined
+    }
+  }, [])
+
+  const phase = active ? 'focus' : 'break'
+  const alarmId = active ? `${active.id}:${active.created}` : String(breakStarted)
+  const deadline = active
+    ? active.status === 'running' && active.since ? Date.parse(active.since) + (active.target - active.elapsed) * 1000 : undefined
+    : breakStarted === undefined ? undefined : breakStarted + (settings.data?.break_minutes ?? 5) * 60000
+
+  useEffect(() => {
+    if (deadline === undefined || !Number.isFinite(deadline)) return
+    const endsAt = deadline
+    const storageKey = `studyflow.pomodoro.${phase}.last-alarm`
+    let timer: number | undefined
+    let disposed = false
+
+    function deliver() {
+      if (disposed || lastAlarm.current[phase] === alarmId) return
+      try {
+        if (localStorage.getItem(storageKey) === alarmId) return
+      } catch { /* Nesta aba, o aviso continua sendo emitido uma vez. */ }
+
+      let delivered = false
+      try {
+        delivered = playAlarm(audio.current, phase === 'focus')
+      } catch { /* A notificação pode usar o som do sistema. */ }
+      if (window.Notification?.permission === 'granted') {
+        try {
+          const { title, body } = alarmMessages[phase]
+          const notification = new Notification(title, { body, tag: storageKey, silent: delivered })
+          delivered = true
+          notification.onclick = () => {
+            window.focus()
+            navigate('/produtividade')
+            notification.close()
+          }
+        } catch { /* O navegador pode não exibir notificações do sistema. */ }
+      }
+      if (delivered) {
+        lastAlarm.current[phase] = alarmId
+        try {
+          localStorage.setItem(storageKey, alarmId)
+        } catch { /* O aviso permanece registrado nesta aba. */ }
+      }
+    }
+
+    function checkDeadline() {
+      window.clearTimeout(timer)
+      const remaining = endsAt - Date.now()
+      if (remaining > 0) timer = window.setTimeout(checkDeadline, remaining)
+      else if (navigator.locks) void navigator.locks.request(storageKey, deliver).catch(deliver)
+      else deliver()
+    }
+
+    checkDeadline()
+    document.addEventListener('visibilitychange', checkDeadline)
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', checkDeadline)
+    }
+  }, [alarmId, deadline, navigate, phase])
+
+  return <BreakContext.Provider value={{ breakStarted, setBreakStarted }}>{children}</BreakContext.Provider>
+}
+
+export function FocusNotificationOption() {
+  const [permission, setPermission] = useState(() => window.Notification?.permission)
+  function enable() {
+    void Notification.requestPermission().then(setPermission).catch(() => setPermission(Notification.permission))
+  }
+
+  if (permission === 'default') return <button className="btn small" type="button" onClick={enable}>Ativar notificações do Pomodoro</button>
+  if (permission === 'granted') return <small className="muted">Notificações do Pomodoro ativadas</small>
+  if (permission === 'denied') return <small className="muted">Notificações do Pomodoro bloqueadas no navegador</small>
+  return null
+}
 
 export function timerLabel(seconds: number) {
   const hours = Math.floor(seconds / 3600)
@@ -42,9 +180,9 @@ export function FocusDock() {
   const { pathname } = useLocation()
   const sessions = useData<StudySession[]>('/sessions', true, 15000)
   const active = sessions.data?.find((item) => item.status === 'running' || item.status === 'paused')
-  const settings = useData<Settings>('/settings', Boolean(active))
+  const settings = useData<Settings>('/settings')
   const subjects = useData<Subject[]>('/subjects', Boolean(active?.subject_id))
-  const [breakStarted, setBreakStarted] = useState<number>()
+  const { breakStarted, setBreakStarted } = useFocusBreak()
   const [hidden, setHidden] = useState<number>()
   const [position, setPosition] = useState(loadPosition)
   const [height, setHeight] = useState(245)
@@ -141,7 +279,7 @@ export function FocusControls({ active, onFinish, large = false }: { active: Stu
   }
   return <div className={'focus-controls' + (large ? ' focus-controls-large' : '')}>
     <FocusClock total={active.target} remaining={remaining} label="Tempo restante de foco" large={large}
-      status={remaining === 0 ? 'Tempo de foco completo' : active.status === 'paused' ? 'Foco pausado' : 'Tempo de foco'} />
+      status={remaining === 0 ? 'Tempo de foco concluído' : active.status === 'paused' ? 'Foco pausado' : 'Tempo de foco'} />
     <div className="actions">
       {remaining > 0 && <button className="btn small" disabled={action.busy} onClick={() => change(toggle)}>{toggle === 'pause' ? 'Pausar' : 'Retomar'}</button>}
       <button className="btn small primary" disabled={action.busy} onClick={() => change('finish')}>Concluir foco</button>

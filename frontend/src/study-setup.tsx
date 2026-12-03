@@ -2,12 +2,14 @@ import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Clock3, Layers3, Sparkles, Upload } from 'lucide-react'
 import { api, params, useData, type Card, type Settings, type StudySession, type Subject } from './api'
+import { useFocusBreak } from './focus'
 import { Generate } from './tutor'
 import { DataView, Field, FormError, Modal, SubjectFields, useAction } from './ui'
 
 export function StudySetup({ onClose }: { onClose: () => void }) {
   const [subject, setSubject] = useState<number | null>(null)
   const [generating, setGenerating] = useState(false)
+  const { setBreakStarted } = useFocusBreak()
   const subjects = useData<Subject[]>('/subjects')
   const settings = useData<Settings>('/settings')
   const sessions = useData<StudySession[]>('/sessions')
@@ -26,7 +28,10 @@ export function StudySetup({ onClose }: { onClose: () => void }) {
       return
     }
     const duration = Number(new FormData(event.currentTarget).get('minutos'))
-    void action.run(() => api<StudySession>('/sessions', 'POST', { subject_id: subject, target: duration * 60 }), openSession)
+    void action.run(() => api<StudySession>('/sessions', 'POST', { subject_id: subject, target: duration * 60 }), () => {
+      setBreakStarted(undefined)
+      openSession()
+    })
   }
 
   if (generating) return <Generate kind="cards" initialSubject={subject} onClose={() => setGenerating(false)} />

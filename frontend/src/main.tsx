@@ -13,7 +13,7 @@ import { Tutor } from './tutor'
 import { params, useData } from './api'
 import { DataView, Empty, Modal } from './ui'
 import './style.css'
-import { FocusDock } from './focus'
+import { FocusDock, FocusProvider } from './focus'
 import studyFlowMark from './assets/studyflow-mark.png'
 
 const groups = [
@@ -138,5 +138,5 @@ function App() {
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 15000 } } })
 createRoot(document.getElementById('root')!).render(
-  <StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><App /></BrowserRouter></QueryClientProvider></StrictMode>,
+  <StrictMode><QueryClientProvider client={queryClient}><BrowserRouter><FocusProvider><App /></FocusProvider></BrowserRouter></QueryClientProvider></StrictMode>,
 )
